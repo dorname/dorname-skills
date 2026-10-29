@@ -1,0 +1,77 @@
+---
+name: multiagent-loop-protocol
+description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、Codex、Gemini 等 CLI agent 在同一项目按「监督-执行」两层协作：派单、认领、ACK 回执、独立复验、归档。触发词：多 agent 协作 / agent 协作协议 / multi-agent loop / MALP / 监督执行协作 / blackboard 协作替代 / agent collaboration protocol / dual-loop
+---
+
+# MALP 多智能体循环协议（multiagent loop protocol）
+
+## 用途
+
+- 在任意项目里让多个 CLI agent 工具（Claude Code / Codex / Gemini 等）协作开发而不互相踩踏
+- 解决三个问题：**分工提效**（强模型监督派单 + 执行模型干活）、**交付质量**（独立复验、诚实声明）、**并行防撞**（认领、署名、隔离工作区）
+- 信道全部 = 文件 + git + CLI，不依赖任何特定 harness / 引擎 / 服务；设计提炼自 OLP（octoscode 的 Outer-Loop Protocol）并全面直白化命名
+- 本 skill 是**入口**：init 把协议资产铺进目标项目后，各 agent 从项目文件读协议上岗（Claude 的 skill 对 Codex 不可见，协议必须落成项目文件）
+
+## 协议速览（30 秒）
+
+- **角色**：`operator`（人：终审/审批/可直派）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
+- **账本**：`agent-collab/TASKS.md`（进行中条目，唯一权威）+ `ARCHIVE.md`（归档历史，进 git）
+- **回执定式**：`CLAIM(执行(x)): <unix>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
+- **规则 R1-R9**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审）；R8 认领与取任务（指派优先；兜底取最小编号无 CLAIM 无未消解 ACK 条目；先 CLAIM 再动手）；R9 写权限三分（执行只追加回执/监督改结构且改前重读全文/operator 无限制）
+- **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法
+
+## 使用步骤
+
+### 模式 init — 铺设（首次或新机器，幂等绝不覆盖）
+
+1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
+2. 复制本 skill 的 `templates/TASKS.md`、`templates/ARCHIVE.md` → `agent-collab/`；创建空 `OWNERS.md`（含一行说明）、`NOTIFY.md`、`questions/`、`answers/`
+3. 复制 `scripts/` 四脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）
+4. `.gitignore` 追加反向规则三行（目录需先豁免自身才能 re-include 内容）：
+   ```gitignore
+   agent-collab/*
+   !agent-collab/ARCHIVE.md
+   !agent-collab/scripts/
+   ```
+5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）
+6. 信道探测（依次）：`command -v herdr` 存在→L1 agent prompt 注入；tmux 会话 `malp-exec-*` 存在→L2 send-keys；都没有→L3 手动模式（NOTIFY.md 指针 + operator 人工拉起）
+7. 打印上岗指引：首行固定「本项目唤醒信道：…」+ `templates/onboarding.md` 的上岗位词 + 直派示例 + **风险警告：进行中条目不进版本库，`git clean -fdx` / 误删 TASKS.md 会丢失未归档条目（已归档历史在 ARCHIVE.md，无损）**
+
+### 模式 supervisor — 监督 agent 上岗
+
+1. 读 `agent-collab/` 全部协议资产；在 OWNERS.md 登记主审域（单行追加）
+2. `agent-collab/scripts/watch.sh start`（收工 `stop`）
+3. 派单：写编号条目（任务书 + 可 grep 验收断言 + 预算档 S/M/L；两体裁不混用：契约引用型或 runbook 型）；改判必须点名作废旧条目
+4. 唤醒执行 agent（按 init 探测信道）；**60s 内确认认领响应**（CLAIM 行或 NOTIFY.md 心跳行）才算派单成功；三信道全失败→NOTIFY.md 告警 + 直接上报 operator（附已试信道清单），禁止静默放弃
+5. 复验：自验声明不可轻信——独立重跑验收命令 + `lint.py`；警惕赝品（exit code 冒充、wrapper 包装、测试替身冒充生产路径）
+6. 落署名审查结论（`审查结论(通过|打回|接受wontdo): 证据 —— 监督(x)`，受控单行追加）→ `lint.py archive <条目号>` 归档 → 回执通知执行 agent
+7. 并行合并三句：合并由 operator 授权、监督执行；归档与合并解耦（冲突走 R3）；派并行条目前确认改动面不重叠（M 档以内且不同模块）
+8. push / 权限类动作：留给 operator，不代按
+
+### 模式 executor — 执行 agent 上岗
+
+1. 读 AGENTS.md 注入段与 TASKS.md 进行中区；启动即在 NOTIFY.md 追加上岗心跳行 `执行(<名字>) 上岗 <unix>`
+2. 取任务：**指派条目号优先**；未被指派则取最小编号、无 CLAIM、无未消解 ACK 条目；`lint.py claim <条目号> --as <名字>` 先认领
+3. 并行任务先 `worktree.sh create <条目号>-<slug>`（分支与 CLAIM 对应；运行态文件经软链访问主树唯一清单）
+4. 执行：异议用 `ACK(wontdo)` 先异议后行动；疑问用 `ask.sh --task N "问题" --tried "已试"`（每任务限 3 次）；卡死 `ACK(blocked)`（必含解除条件）
+5. 交付：自验并声明级别（R2）→ 只 commit 不 push + result.md（六字段模板 `templates/result.md`）→ `lint.py ack <条目号> 'ACK(done): 证据' --as <名字>`
+6. 落回执后自跑 `lint.py`，非零自行修正再收工
+
+## 脚本速查（init 后位于目标项目 `agent-collab/scripts/`）
+
+| 命令 | 用途 |
+|---|---|
+| `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
+| `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳） |
+| `lint.py ack <条目号> 'ACK(done): 说明' --as <名字>` | 代落 ACK 回执（自动补署名并复验） |
+| `lint.py archive <条目号>` | 终态归档（校验结论→append ARCHIVE.md→移除条目→`malp-archive: N` commit，不 push） |
+| `agent-collab/scripts/ask.sh --task 7 "问题" --tried "已试"` | 问询监督 agent（90s 超时降级，限 3 次） |
+| `agent-collab/scripts/watch.sh start / stop` | 监督侧后台监控（watch.pid / watch.log） |
+| `agent-collab/scripts/worktree.sh create/enter/remove 7-slug [--force]` | 隔离工作区（软链五件套 + 主树主权 + 未合并保护） |
+
+## 注意事项
+
+- **已知局限**（自查建议详见变更提案 reviews/）：CLAIM 生效性不机械校验（换人看监督作废留痕）；archive 无调用者权限门（复验核对归档署名）；主树内 worktree 断链绕过检测（worktree 建主树外）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v` 自查两项）
+- init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
+- 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
+- 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）

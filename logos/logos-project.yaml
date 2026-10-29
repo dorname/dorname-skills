@@ -18,6 +18,8 @@ modules:
 resource_index:
   - path: skills/_template/SKILL.md
     desc: _template Skill 模板，新增 skill 时复制使用。
+  - path: skills/multiagent-loop-protocol/SKILL.md
+    desc: MALP 多智能体循环协议（malp/v1）skill。在目标项目让多个 CLI agent（Claude/Codex/Gemini 等）按监督-执行两层协作时使用；init 铺设协议资产到 agent-collab/。触发词：多 agent 协作 / multi-agent loop / MALP / agent collaboration protocol。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案
