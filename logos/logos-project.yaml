@@ -1,0 +1,26 @@
+project:
+  name: dorname-skills
+  description: 个人 agent skills 复用与管理仓库
+  methodology: OpenLogos
+tech_stack: {}
+scenario_counter:
+  next_id: 1
+modules:
+  - id: core
+    name: Skills 资产管理
+    lifecycle: launched
+    skip_phases:
+      - api
+      - database
+      - scenario
+      - deployment
+    deployment_required: false
+resource_index:
+  - path: skills/_template/SKILL.md
+    desc: _template Skill 模板，新增 skill 时复制使用。
+conventions:
+  - 遵循 OpenLogos 三层推进模型（Why → What → How）
+  - 每次变更必须先创建 logos/changes/ 变更提案
+  - 每个 skill 自包含于 skills/<name>/，SKILL.md frontmatter 必须含 name（与目录名一致）和 description（≤1024 字符）
+  - skill 目录命名用 kebab-case；`_` 前缀目录（如 _template）为非 skill 资产，不参与校验
+  - skill 变更以 python3 scripts/lint_skills.py + openlogos verify 作为验收门禁
