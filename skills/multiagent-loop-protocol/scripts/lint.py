@@ -15,7 +15,7 @@
   - 文件头含 malp/v1；存在「## 进行中」区
   - 条目编号唯一且递增；头部必含 派单（监督(x)/operator(名字)）/ 任务书 / 验收
   - 监督派单必含预算档 S/M/L；operator 直派可省（缺省 S）但必含「复验」承担者
-  - 可选字段：- 优先级: P0-P3（缺省 P2）；- 依赖: #N[, #M]（必须指向更小编号）
+  - 可选字段：- 优先级: P0-P3（缺省 P2）；- 依赖: #N[, #M]（必须指向更小编号）；- 里程碑: M<N>（架构师编排分组）
   - CLAIM 一条目至多一行；有 ACK 必有 CLAIM；「作废CLAIM」行须带监督/operator 署名留痕
   - ACK 定式：ACK(done|wontdo|blocked): 非空说明 —— 署名；blocked 说明必含「解除条件」
   - 审查结论(通过|打回|接受wontdo) 为终态：落有终态结论的条目不得残留进行中区（必须归档）
@@ -50,6 +50,7 @@ ACK_RE = re.compile(r"^ACK\((done|wontdo|blocked)\): .+ —— (监督|执行|op
 VERDICT_RE = re.compile(r"^审查结论\((通过|打回|接受wontdo)\): .+ —— (监督|执行|operator)\([\w .-]+\)( [\d:TZ+-]+)?$")
 PRIORITY_RE = re.compile(r"^- 优先级: (P0|P1|P2|P3)$")
 DEPS_RE = re.compile(r"^- 依赖: (#\d+)(, ?#\d+)*$")
+MILESTONE_RE = re.compile(r"^- 里程碑: M([1-9]\d*)$")
 RECLAIM_RE = re.compile(r"^作废CLAIM\(执行\([\w .-]+\)\): \d+ —— (监督|operator)\([\w .-]+\)( \d+)?$")
 ANSWER_SIGNATURE_RE = re.compile(r"^答复\((监督|operator)\([\w .-]+\)\): .+ —— (监督|operator)\([\w .-]+\)", re.M)
 DEFAULT_STALE_AFTER = 4 * 3600  # CLAIM 租约缺省 4 小时（--stale-after 可调）
@@ -202,6 +203,9 @@ def validate_tasks(text):
                     if int(dep) >= n:
                         v.append((e["start"] + 2,
                                   f"条目 #{n} 依赖 #{dep} 非法——依赖必须指向更小编号（编号递增特性天然防环）"))
+        milestones = [ln for ln in headers if ln.startswith("- 里程碑:")]
+        if milestones and not MILESTONE_RE.match(milestones[0]):
+            v.append((e["start"] + 2, f"条目 #{n} 里程碑语法非法（- 里程碑: M<N>，N 为正整数）：{milestones[0]}"))
         claims = [(no, ln) for no, ln in e["lines"] if ln.startswith("CLAIM(")]
         acks = [(no, ln) for no, ln in e["lines"] if ln.startswith("ACK(")]
         verdicts = [(no, ln) for no, ln in e["lines"] if ln.startswith("审查结论(")]
@@ -437,6 +441,8 @@ def cmd_status(args):
         headers = [ln for _, ln in e["lines"] if ln.startswith("- ")]
         budget = next((ln.split(":", 1)[1].strip() for ln in headers if ln.startswith("- 预算档:")), "-")
         priority = next((ln.split(":", 1)[1].strip() for ln in headers if ln.startswith("- 优先级:")), "P2")
+        milestone = next((ln.split(":", 1)[1].strip() for ln in headers if ln.startswith("- 里程碑:")), "")
+        ms_txt = f"[{milestone}] " if milestone else ""
         dep_txt = ""
         deps = next((ln for ln in headers if ln.startswith("- 依赖:")), "")
         if deps:
@@ -458,8 +464,37 @@ def cmd_status(args):
             claim_txt = "无 CLAIM（可认领）"
         ack_txt = f"ACK×{len(acks)}" if acks else "无 ACK"
         tail = f" ｜ 终态结论待归档" if verdicts else ""
-        print(f"  #{e['num']} [{priority}] 预算{budget} {title}{dep_txt}")
+        print(f"  #{e['num']} {ms_txt}[{priority}] 预算{budget} {title}{dep_txt}")
         print(f"      {claim_txt} ｜ {ack_txt}{tail}")
+    # 全图完成度（架构师编排视角）：进行中 + 已归档条目按里程碑汇总（仅当存在里程碑字段条目时输出）
+    # ARCHIVE.md 无「## 进行中」锚（parse_entries 不适用），独立轻量扫描 ### N. 头与其后首个里程碑行
+    archive_path = os.path.join(collab, "ARCHIVE.md")
+    arch_ms = {}
+    if os.path.exists(archive_path):
+        cur_num = None
+        for ln in open(archive_path, encoding="utf-8").read().splitlines():
+            m = ENTRY_RE.match(ln)
+            if m:
+                cur_num = int(m.group(1))
+            elif cur_num is not None and cur_num not in arch_ms and ln.startswith("- 里程碑:"):
+                arch_ms[cur_num] = ln.split(":", 1)[1].strip()
+    cur_ms = {}
+    for e in entries:
+        eh = [ln for _, ln in e["lines"] if ln.startswith("- ")]
+        cm = next((ln.split(":", 1)[1].strip() for ln in eh if ln.startswith("- 里程碑:")), "")
+        if cm:
+            cur_ms[e["num"]] = cm
+    if cur_ms or arch_ms:
+        all_ms = {}
+        for num, ms in list(cur_ms.items()) + list(arch_ms.items()):
+            all_ms.setdefault(ms, {"done": 0, "total": 0})
+            all_ms[ms]["total"] += 1
+            if num in arch_ms:
+                all_ms[ms]["done"] += 1
+        ms_sum = " ｜ ".join(f"{m} {d['done']}/{d['total']}" for m, d in sorted(all_ms.items()))
+        done_total = sum(d["done"] for d in all_ms.values())
+        sum_total = sum(d["total"] for d in all_ms.values())
+        print(f"[status] 全图完成度：{done_total}/{sum_total} ｜ " + ms_sum)
     qdir, adir = os.path.join(collab, "questions"), os.path.join(collab, "answers")
     qs = sorted(os.listdir(qdir)) if os.path.isdir(qdir) else []
     answered = set(os.listdir(adir)) if os.path.isdir(adir) else []

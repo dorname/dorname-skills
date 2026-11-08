@@ -17,6 +17,7 @@
   - 分支: peer/7-fix-login-timeout（并行任务才需要）
   - 优先级: P1（可选，缺省 P2；P0>P1>P2>P3，取任务先高后小编号）
   - 依赖: #5（可选；必须指向更小编号，依赖条目归档前本条目不可认领）
+  - 里程碑: M1（可选；架构师按交付阶段分组，status 汇总全图完成度）
 
   CLAIM(执行(codex)): 1790000000
   ACK(done): 已修复。commit a1b2c3，cargo test -p auth 12 passed —— 执行(codex)

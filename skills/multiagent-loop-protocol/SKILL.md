@@ -1,6 +1,6 @@
 ---
 name: multiagent-loop-protocol
-description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、Codex、Gemini 等 CLI agent 在同一项目按「监督-执行」两层协作：派单、认领、ACK 回执、独立复验、归档。触发词：多 agent 协作 / agent 协作协议 / multi-agent loop / MALP / 监督执行协作 / blackboard 协作替代 / agent collaboration protocol / dual-loop
+description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、Codex、Gemini 等 CLI agent 在同一项目按「架构师-监督-执行」协作：operator 定目标 → 架构师拆依赖图 + team.sh 一键拉起团队 → 派单、认领、ACK 回执、独立复验、里程碑复核、归档交付。触发词：多 agent 协作 / agent 协作协议 / multi-agent loop / MALP / 监督执行协作 / 架构师编排 / 团队拉起 / 全流程开发 / blackboard 协作替代 / agent collaboration protocol / dual-loop
 ---
 
 # MALP 多智能体循环协议（multiagent loop protocol）
@@ -14,10 +14,10 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ## 协议速览（30 秒）
 
-- **角色**：`operator`（人：终审/审批/可直派）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
+- **角色**：`operator`（人：定目标/终审/审批/可直派）→ `架构师`（architect：目标拆依赖图/拉起团队/里程碑复核/交付汇报——监督角色的规划形态，同受 R1-R9 约束）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
 - **账本**：`agent-collab/TASKS.md`（进行中条目，唯一权威）+ `ARCHIVE.md`（归档历史，进 git）
 - **回执定式**：`CLAIM(执行(x)): <unix 秒级整数>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
-- **规则 R1-R9**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目——经 `lint.py reclaim` 落「作废CLAIM」留痕）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审；问询答复经 `lint.py answer` 须匹配主审登记）；R8 认领与取任务（指派优先；兜底取**优先级最高、同级最小编号**、无 CLAIM、无未消解 ACK、**依赖已归档**条目；先 CLAIM 再动手；长任务周期心跳 NOTIFY.md 防 stale 误判）；R9 写权限三分（执行只追加回执/questions/、监督改结构且改前重读全文、answers/ 仅监督或 operator 经 `lint.py answer` 写、operator 无限制）
+- **规则 R1-R10**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目——经 `lint.py reclaim` 落「作废CLAIM」留痕）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审；问询答复经 `lint.py answer` 须匹配主审登记）；R8 认领与取任务（指派优先；兜底取**优先级最高、同级最小编号**、无 CLAIM、无未消解 ACK、**依赖已归档**条目；先 CLAIM 再动手；长任务周期心跳 NOTIFY.md 防 stale 误判）；R9 写权限三分（执行只追加回执/questions/、监督改结构且改前重读全文、answers/ 仅监督或 operator 经 `lint.py answer` 写、operator 无限制）；R10 编排与全流程闭环（架构师：目标读 GOAL.md → 拆图三律[依赖只指向更小编号天然无环、验收可机械判定、单条目 S/M 不跨模块] → `team.sh start` 拉起团队 → watch 反向唤醒驱动流转 → 复验归档 → 里程碑边界复核 → 全图完成度 100% 产交付汇报上报 operator；push/权限动作永远归人）
 - **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法（名字可含字母数字下划线、空格、连字符、点号，模型名如 `gemini-2.5-pro`、`gpt-5.1` 可直接署名）
 
 ## 使用步骤
@@ -26,7 +26,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
 2. 复制本 skill 的 `templates/TASKS.md`、`templates/ARCHIVE.md`、`templates/OWNERS.md`、`templates/NOTIFY.md` → `agent-collab/`；创建空 `questions/`、`answers/`
-3. 复制 `scripts/` 四脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）
+3. 复制 `scripts/` 五脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）
 4. `.gitignore` 追加反向规则三行（目录需先豁免自身才能 re-include 内容）：
    ```gitignore
    agent-collab/*
@@ -36,6 +36,14 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）
 6. 信道探测（依次）：`command -v herdr` 存在→L1 agent prompt 注入；tmux 会话 `malp-exec-*` 存在→L2 send-keys；都没有→L3 手动模式（NOTIFY.md 指针 + operator 人工拉起）
 7. 打印上岗指引：首行固定「本项目唤醒信道：…」+ `templates/onboarding.md` 的上岗位词 + 直派示例 + **风险警告：进行中条目不进版本库，`git clean -fdx` / 误删 TASKS.md 会丢失未归档条目（已归档历史在 ARCHIVE.md，无损）**
+
+### 模式 architect — 架构师上岗（operator 确定目标后的全流程编排入口）
+
+1. operator 确定目标：`agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude|codex|gemini]`（写入 GOAL.md + 按信道降级链拉起架构师与 N 个执行 agent：L1 herdr → L2 tmux → L3 输出逐条手动启动命令清单，复制执行即可）
+2. 架构师上岗：读协议资产与 GOAL.md → OWNERS.md 登记主审 → 按 R10 规划三律把目标拆为编号条目依赖图（任务书+验收断言+预算档+优先级+依赖+可选里程碑）写入 TASKS.md；目标含糊或验收不可判定 → 停下向 operator 提问，禁止猜
+3. `watch.sh start --notify-cmd`（反向唤醒）；依赖解锁条目被执行 agent 按 R8 自动取走，架构师按 ACK 独立复验 → 审查结论 → `lint.py archive` 归档
+4. 里程碑边界（该里程碑条目全归档）：`lint.py status` 查全图完成度，NOTIFY.md 落里程碑复核汇报
+5. 全图完成度 100%：产交付汇报（目标达成情况 / ARCHIVE 汇总 / 遗留与建议）上报 operator；收工 `team.sh stop`；push 与权限动作归 operator
 
 ### 模式 supervisor — 监督 agent 上岗
 
@@ -61,6 +69,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 | 命令 | 用途 |
 |---|---|
+| `agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude\|codex\|gemini] [--cmd-template <模板>] / stop` | 一键拉起/停止完整开发团队（GOAL.md 落盘 + 信道降级链 L1 herdr[专用 workspace + agent start + prompt 注入，自动处理首次 trust 确认] → L2 tmux → L3 手动清单） |
 | `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
 | `lint.py status [--stale-after 秒]` | 全局视图：进行中条目、CLAIM 时效与 ⚠STALE（综合 NOTIFY 心跳）、依赖满足状态、问询信箱、归档汇总 |
 | `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳；依赖未归档机械拒绝） |
@@ -74,7 +83,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ## 注意事项
 
-- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起走 L1 herdr（server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词）→ L2 tmux → L3 手动清单；`--cmd-template` 仅作用于 L2/L3，按 CLI 缺省预置 claude/codex/gemini 的非交互启动命令，各 CLI 版本差异可能需自行调整；herdr 非 L1 时 agent 由 tmux 会话承载，无 herdr 的 agent_status 观测面；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）
