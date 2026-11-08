@@ -44,7 +44,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 3. 派单：写编号条目（任务书 + 可 grep 验收断言 + 预算档 S/M/L；两体裁不混用：契约引用型或 runbook 型）；改判必须点名作废旧条目
 4. 唤醒执行 agent（按 init 探测信道）；**60s 内确认认领响应**（CLAIM 行或 NOTIFY.md 心跳行）才算派单成功；三信道全失败→NOTIFY.md 告警 + 直接上报 operator（附已试信道清单），禁止静默放弃
 5. 复验：自验声明不可轻信——独立重跑验收命令 + `lint.py`；警惕赝品（exit code 冒充、wrapper 包装、测试替身冒充生产路径）
-6. 落署名审查结论（`审查结论(通过|打回|接受wontdo): 证据 —— 监督(x)`，受控单行追加）→ `lint.py archive <条目号>` 归档 → 回执通知执行 agent
+6. 落署名审查结论（`审查结论(通过|打回|接受wontdo): 证据 —— 监督(x)`，受控单行追加，**须追加到对应条目块内、与该条目 ACK 相邻**——落到文件尾会落入最后条目块被 archive 拒绝）→ `lint.py archive <条目号>` 归档 → 回执通知执行 agent
 7. 并行合并三句：合并由 operator 授权、监督执行；归档与合并解耦（冲突走 R3）；派并行条目前确认改动面不重叠（M 档以内且不同模块）
 8. push / 权限类动作：留给 operator，不代按
 
@@ -66,15 +66,15 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 | `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳；依赖未归档机械拒绝） |
 | `lint.py ack <条目号> 'ACK(done): 说明' --as <名字>` | 代落 ACK 回执（自动补署名并复验） |
 | `lint.py archive <条目号>` | 终态归档（校验结论→append ARCHIVE.md→移除条目→`malp-archive: N` commit，不 push） |
-| `lint.py answer <条目号> <SEQ> "答复" --as <名> [--role 监督\|operator]` | 受控代落问询答复（带签名防伪造；监督须 OWNERS.md 主审登记） |
+| `lint.py answer <条目号> <SEQ> "答复" --as <名> [--role 监督\|operator] [--force]` | 受控代落问询答复（带签名防伪造；监督须 OWNERS.md 主审登记；`--force` 仅可覆盖无签名占坑文件） |
 | `lint.py reclaim <条目号> --as <新名> --by 监督(x)` | 失联/换人回收：作废旧 CLAIM 留痕 + 新 CLAIM（已有 ACK 拒绝） |
 | `agent-collab/scripts/ask.sh --task 7 "问题" --tried "已试"` | 问询监督 agent（90s 超时降级，限 3 次；答复须带签名，无签名 answers 视为伪造忽略） |
-| `agent-collab/scripts/watch.sh start [--notify-cmd 模板] / stop` | 监督侧后台监控 + 反向唤醒（模板经 bash -c 执行，回执行由环境变量 `$MALP_LINE` 提供 / tmux `malp-sup-*` 探测 / 纯日志降级） |
+| `agent-collab/scripts/watch.sh start [--notify-cmd 模板] / stop` | 监督侧后台监控 + 反向唤醒（快照 diff 判定新回执，免疫条目块内插入；模板经 bash -c 执行，回执行由环境变量 `$MALP_LINE` 提供 / tmux `malp-sup-*` 探测 / 纯日志降级） |
 | `agent-collab/scripts/worktree.sh create/enter/remove 7-slug [--force]` | 隔离工作区（软链五件套 + 主树主权 + 未合并保护） |
 
 ## 注意事项
 
-- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）

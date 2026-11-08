@@ -61,7 +61,7 @@ while [ "$WAITED" -lt "$TIMEOUT" ]; do
       cat "$AFILE"
       exit 0
     fi
-    echo "[ask] 发现未签名的 answers/${TASK}-${SEQ}.md——视为无效（伪造或半成品），继续等待监督经 lint.py answer 落署名答复" >&2
+    echo "[ask] 发现未签名的 answers/${TASK}-${SEQ}.md——视为无效（伪造或半成品），继续等待监督经 lint.py answer 落署名答复（监督可用 lint.py answer ${TASK} ${SEQ} --force 覆盖此无效占坑文件）" >&2
   fi
   sleep 1
   WAITED=$((WAITED + 1))

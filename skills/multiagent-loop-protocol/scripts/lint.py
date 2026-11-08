@@ -51,7 +51,7 @@ VERDICT_RE = re.compile(r"^审查结论\((通过|打回|接受wontdo)\): .+ —�
 PRIORITY_RE = re.compile(r"^- 优先级: (P0|P1|P2|P3)$")
 DEPS_RE = re.compile(r"^- 依赖: (#\d+)(, ?#\d+)*$")
 RECLAIM_RE = re.compile(r"^作废CLAIM\(执行\([\w .-]+\)\): \d+ —— (监督|operator)\([\w .-]+\)( \d+)?$")
-ANSWER_SIGNATURE_RE = re.compile(r"^答复\((监督|operator)\([\w .-]+\)\): .+ —— (监督|operator)\([\w .-]+\)")
+ANSWER_SIGNATURE_RE = re.compile(r"^答复\((监督|operator)\([\w .-]+\)\): .+ —— (监督|operator)\([\w .-]+\)", re.M)
 DEFAULT_STALE_AFTER = 4 * 3600  # CLAIM 租约缺省 4 小时（--stale-after 可调）
 RESULT_FIELDS = {
     "slug": re.compile(r"^.+$"),
@@ -481,7 +481,13 @@ def cmd_answer(args):
     os.makedirs(adir, exist_ok=True)
     afile = os.path.join(adir, f"{args.entry}-{args.seq}.md")
     if os.path.exists(afile):
-        die(f"answers/{args.entry}-{args.seq}.md 已存在——一问一答，不重复落")
+        existing = open(afile, encoding="utf-8").read()
+        if ANSWER_SIGNATURE_RE.search(existing):
+            die(f"answers/{args.entry}-{args.seq}.md 已存在且含合法签名——一问一答，不重复落"
+                "（即便 --force 也拒绝覆盖合法答复）")
+        if not args.force:
+            die(f"answers/{args.entry}-{args.seq}.md 已存在但无签名（伪造或半成品占坑）——"
+                "监督确认后用 --force 覆盖（同号覆盖，不消耗问询额度）")
     if args.role == "监督" and not _owner_registered(collab, args.as_name):
         die(f"OWNERS.md 未登记主审({args.as_name})——先按 R7 登记主审域（单行追加），"
             "或使用 --role operator（operator 答复免主审登记）")
@@ -545,6 +551,8 @@ def main():
             ap.add_argument("--as", dest="as_name", required=True, help="监督/operator 名字")
             ap.add_argument("--role", choices=("监督", "operator"), default="监督",
                             help="答复角色（缺省监督，须 OWNERS.md 主审登记）")
+            ap.add_argument("--force", action="store_true",
+                            help="覆盖已存在但无签名的占坑文件（合法签名文件即便 --force 也拒绝）")
             ap.add_argument("--tasks", help="TASKS.md 路径（缺省向上查找）")
             args = ap.parse_args(argv[1:])
             args.cmd = cmd
