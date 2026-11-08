@@ -25,7 +25,7 @@
   验收：写成可 grep / 可逐字重跑的断言
   operator 直派：派单写 operator(你的名字)，预算档可省（缺省 S），须加一行「复验: operator 自担」或「复验: 监督(claude)」
   回执定式（经 lint.py ack 落盘，勿手写整文件）：
-    CLAIM(执行(名字)): <unix 时间戳>
+    CLAIM(执行(名字)): <unix 秒级整数>
     ACK(done): 做了什么+证据（commit/测试结果） —— 执行(名字)
     ACK(blocked): 阻塞原因……；解除条件：…… —— 执行(名字)
     ACK(wontdo): 异议+证据 —— 执行(名字)

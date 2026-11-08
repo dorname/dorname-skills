@@ -16,16 +16,16 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 - **角色**：`operator`（人：终审/审批/可直派）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
 - **账本**：`agent-collab/TASKS.md`（进行中条目，唯一权威）+ `ARCHIVE.md`（归档历史，进 git）
-- **回执定式**：`CLAIM(执行(x)): <unix>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
+- **回执定式**：`CLAIM(执行(x)): <unix 秒级整数>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
 - **规则 R1-R9**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审）；R8 认领与取任务（指派优先；兜底取最小编号无 CLAIM 无未消解 ACK 条目；先 CLAIM 再动手）；R9 写权限三分（执行只追加回执/监督改结构且改前重读全文/operator 无限制）
-- **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法
+- **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法（名字可含字母数字下划线、空格、连字符、点号，模型名如 `gemini-2.5-pro`、`gpt-5.1` 可直接署名）
 
 ## 使用步骤
 
 ### 模式 init — 铺设（首次或新机器，幂等绝不覆盖）
 
 1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
-2. 复制本 skill 的 `templates/TASKS.md`、`templates/ARCHIVE.md` → `agent-collab/`；创建空 `OWNERS.md`（含一行说明）、`NOTIFY.md`、`questions/`、`answers/`
+2. 复制本 skill 的 `templates/TASKS.md`、`templates/ARCHIVE.md`、`templates/OWNERS.md`、`templates/NOTIFY.md` → `agent-collab/`；创建空 `questions/`、`answers/`
 3. 复制 `scripts/` 四脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）
 4. `.gitignore` 追加反向规则三行（目录需先豁免自身才能 re-include 内容）：
    ```gitignore
@@ -71,7 +71,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ## 注意事项
 
-- **已知局限**（自查建议详见变更提案 reviews/）：CLAIM 生效性不机械校验（换人看监督作废留痕）；archive 无调用者权限门（复验核对归档署名）；主树内 worktree 断链绕过检测（worktree 建主树外）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v` 自查两项）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性不机械校验（换人由监督作废旧 CLAIM 并留痕）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）

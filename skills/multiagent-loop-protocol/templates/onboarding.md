@@ -33,7 +33,7 @@
 再读 agent-collab/TASKS.md 的「进行中」区。
 
 启动后第一件事：在 agent-collab/NOTIFY.md 末尾追加一行上岗心跳（单行追加，勿重写文件）：
-执行(<名字>) 上岗 <unix 时间戳>
+执行(<名字>) 上岗 <unix 秒级整数>
 
 然后：按取任务规则选定条目 → lint.py claim 认领 → 执行（并行任务先 worktree.sh create）
 → 自验并声明验证级别 → 只 commit 不 push + 写 result.md → lint.py ack 落回执

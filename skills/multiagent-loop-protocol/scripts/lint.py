@@ -27,14 +27,14 @@ import time
 PROTOCOL = "malp/v1"
 ENTRY_RE = re.compile(r"^### (\d+)\. (.+)$")
 SECTION_RE = re.compile(r"^## .+$")
-DISPATCH_RE = re.compile(r"^- 派单: (监督|operator)\([\w -]+\)( .*)?$")
+DISPATCH_RE = re.compile(r"^- 派单: (监督|operator)\([\w .-]+\)( .*)?$")
 BUDGET_RE = re.compile(r"^- 预算档: ([SML])$")
 BRIEF_RE = re.compile(r"^- 任务书: .+")
 ACCEPT_RE = re.compile(r"^- 验收: .+")
-REVIEWER_RE = re.compile(r"^- 复验: (operator 自担|监督\([\w -]+\))$")
-CLAIM_RE = re.compile(r"^CLAIM\(执行\([\w -]+\)\): \d+$")
-ACK_RE = re.compile(r"^ACK\((done|wontdo|blocked)\): .+ —— (监督|执行|operator)\([\w -]+\)( [\d:TZ+-]+)?$")
-VERDICT_RE = re.compile(r"^审查结论\((通过|打回|接受wontdo)\): .+ —— (监督|执行|operator)\([\w -]+\)( [\d:TZ+-]+)?$")
+REVIEWER_RE = re.compile(r"^- 复验: (operator 自担|监督\([\w .-]+\))$")
+CLAIM_RE = re.compile(r"^CLAIM\(执行\([\w .-]+\)\): \d+$")
+ACK_RE = re.compile(r"^ACK\((done|wontdo|blocked)\): .+ —— (监督|执行|operator)\([\w .-]+\)( [\d:TZ+-]+)?$")
+VERDICT_RE = re.compile(r"^审查结论\((通过|打回|接受wontdo)\): .+ —— (监督|执行|operator)\([\w .-]+\)( [\d:TZ+-]+)?$")
 RESULT_FIELDS = {
     "slug": re.compile(r"^.+$"),
     "outcome": re.compile(r"^(done|wontdo|blocked)$"),
@@ -196,7 +196,7 @@ def validate_result(text):
     v = []
     m = re.match(r"\A---\s*\n(.*?)\n---\s*\n", text, re.DOTALL)
     if not m:
-        return [(0, "result.md 缺少 YAML frontmatter")]
+        return [(0, "缺少 YAML frontmatter")]
     meta = {}
     for line in m.group(1).splitlines():
         kv = re.match(r"^([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*(?:#.*)?$", line)
@@ -204,22 +204,25 @@ def validate_result(text):
             meta[kv.group(1)] = kv.group(2)
     for field, pat in RESULT_FIELDS.items():
         if field not in meta:
-            v.append((0, f"result.md 缺字段 {field}"))
+            v.append((0, f"缺字段 {field}"))
         elif not pat.match(meta[field]):
-            v.append((0, f"result.md 字段 {field} 取值非法：{meta[field]}"))
+            v.append((0, f"字段 {field} 取值非法：{meta[field]}"))
     return v
 
 
 def run_validators(tasks_path, result_path):
     violations = []
+    tasks_label = os.path.basename(tasks_path)
     text = open(tasks_path, encoding="utf-8").read()
-    violations += validate_tasks(text)
+    violations += [(tasks_label, no, msg) for no, msg in validate_tasks(text)]
     if result_path:
-        violations += validate_result(open(result_path, encoding="utf-8").read())
+        result_label = os.path.basename(result_path)
+        violations += [(result_label, no, msg)
+                       for no, msg in validate_result(open(result_path, encoding="utf-8").read())]
     if violations:
-        for no, msg in violations:
-            loc = f"第 {no} 行：" if no else ""
-            print(f"[违规] {tasks_path if not no else ''}{loc}{msg}".replace("  ", " "))
+        for label, no, msg in violations:
+            loc = f"{label} 第 {no} 行：" if no else f"{label}："
+            print(f"[违规] {loc}{msg}")
         print(f"[lint] 未通过：{len(violations)} 项违规")
         sys.exit(1)
     print("[lint] 通过：0 项违规")
@@ -271,10 +274,17 @@ def cmd_ack(args):
 
 
 def cmd_claim(args):
-    if parse_entries(open(args.tasks, encoding="utf-8").read()) is not None:
-        for e in parse_entries(open(args.tasks, encoding="utf-8").read()):
-            if e["num"] == args.entry and any(l.startswith("CLAIM(") for _, l in e["lines"]):
-                die(f"条目 #{args.entry} 已有 CLAIM（一时刻一条目一生效；换人由监督作废旧 CLAIM 并留痕）")
+    text = open(args.tasks, encoding="utf-8").read()
+    for e in parse_entries(text) or []:
+        if e["num"] != args.entry:
+            continue
+        valid = [ln for _, ln in e["lines"] if CLAIM_RE.match(ln)]
+        illegal = [ln for _, ln in e["lines"] if ln.startswith("CLAIM(") and not CLAIM_RE.match(ln)]
+        if valid:
+            die(f"条目 #{args.entry} 已有 CLAIM（一时刻一条目一生效；换人由监督作废旧 CLAIM 并留痕）")
+        if illegal:
+            die(f"条目 #{args.entry} 存在语法非法的 CLAIM 行（{illegal[0]}）——"
+                "占位判定只认合法定式，请监督 agent 按 R9 清理该行后重试 claim")
     line = f"CLAIM(执行({args.as_name})): {int(time.time())}"
     insert_receipt(args.tasks, args.entry, line)
     print(f"[claim] 已认领（条目 #{args.entry}）：{line}")
@@ -303,7 +313,7 @@ def cmd_archive(args):
     try:
         rel = os.path.relpath(archive, repo)
         subprocess.run(["git", "-C", repo, "add", rel], check=True, capture_output=True)
-        subprocess.run(["git", "-C", repo, "commit", "-m", f"malp-archive: {args.entry}"],
+        subprocess.run(["git", "-C", repo, "commit", "-m", f"malp-archive: {args.entry}", "--", rel],
                        check=True, capture_output=True)
         print(f"[archive] 条目 #{args.entry} 已归档并 commit（不 push）：malp-archive: {args.entry}")
     except (subprocess.CalledProcessError, FileNotFoundError):
