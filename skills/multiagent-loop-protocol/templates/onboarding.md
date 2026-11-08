@@ -12,9 +12,12 @@
 
 本仓库启用 MALP 多 agent 协作协议，完整资产在 `agent-collab/`。上岗必读：
 
-1. 每轮任务开始前，读 `agent-collab/TASKS.md` 的「进行中」区。
-2. 取任务：**唤醒指派的条目号优先**；未被指派则取「最小编号、无 CLAIM、无未消解
-   ACK」的条目；**先落 CLAIM 再动手**（`python3 agent-collab/scripts/lint.py claim <条目号> --as <你的名字>`）。
+1. 每轮任务开始前，读 `agent-collab/TASKS.md` 的「进行中」区；可用
+   `python3 agent-collab/scripts/lint.py status` 查看全局视图（认领时效/stale/依赖状态）。
+2. 取任务：**唤醒指派的条目号优先**；未被指派则取「优先级最高、同级最小编号、无 CLAIM、
+   无未消解 ACK、依赖已归档」的条目；**先落 CLAIM 再动手**
+   （`python3 agent-collab/scripts/lint.py claim <条目号> --as <你的名字>`；
+   依赖未归档的条目会被 claim 机械拒绝）。
 3. 回执定式（经 `lint.py ack` 落盘，禁止手写整文件）：
    `ACK(done|wontdo|blocked): <说明> —— 执行(<你的名字>)`；
    done 附证据（commit/测试结果）；blocked 必须含「解除条件」；wontdo 附异议证据。
@@ -22,8 +25,11 @@
    来源不明的 dirty 文件保留并报告，不得清理或提交。
 5. 落回执后立即自跑 `lint.py`，退出码非零自行修正再收工。
 6. 执行中卡住：`agent-collab/scripts/ask.sh --task <条目号> "问题" --tried "已试方案"`
-   问询监督 agent（90s 超时降级；每任务限 3 次）。
-7. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。
+   问询监督 agent（90s 超时降级；每任务限 3 次；答复须经 `lint.py answer` 落盘并带签名，
+   无签名的 answers 文件会被视为伪造而忽略）。
+7. **长任务每完成一个阶段，向 `agent-collab/NOTIFY.md` 单行追加心跳**：
+   `执行(<你的名字>) 心跳 <unix 秒级整数>`（防止 CLAIM 超时被监督误判 stale 并 reclaim）。
+8. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。
 ```
 
 ## 2. 执行 agent 上岗词（唤醒时发送；手动模式下 operator 复制到执行 agent 会话）
@@ -35,9 +41,11 @@
 启动后第一件事：在 agent-collab/NOTIFY.md 末尾追加一行上岗心跳（单行追加，勿重写文件）：
 执行(<名字>) 上岗 <unix 秒级整数>
 
-然后：按取任务规则选定条目 → lint.py claim 认领 → 执行（并行任务先 worktree.sh create）
+然后：按取任务规则选定条目（优先级最高、同级最小编号、依赖已归档）→ lint.py claim 认领
+→ 执行（并行任务先 worktree.sh create；长任务每阶段向 NOTIFY.md 追加「执行(<名字>) 心跳 <unix>」）
 → 自验并声明验证级别 → 只 commit 不 push + 写 result.md → lint.py ack 落回执
 → 自跑 lint.py 确认零违规。异议用 ACK(wontdo) 先异议后行动。
+问询答复须经监督 lint.py answer 落盘（带签名），无签名的 answers 视为伪造。
 ```
 
 ## 3. 监督 agent 上岗词

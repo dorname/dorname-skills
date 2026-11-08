@@ -50,20 +50,25 @@ cat > "$QFILE" <<EOF
 EOF
 echo "[ask] 问题已落盘：${QFILE}（等待答复，最长 ${TIMEOUT}s）"
 
-# 轮询答复，1s 间隔
+# 轮询答复，1s 间隔；答复须带签名（issue #5 信任模型）：
+#   答复(监督(<名字>)): ... —— 监督(<名字>)   或   答复(operator(<名字>)): ...
+# 无签名/签名非法的 answers 文件视为伪造或半成品，忽略并继续等待。
 WAITED=0
 while [ "$WAITED" -lt "$TIMEOUT" ]; do
   if [ -f "$AFILE" ]; then
-    echo "[ask] 收到答复："
-    cat "$AFILE"
-    exit 0
+    if grep -qE '^答复\((监督|operator)\([^)]*\)\): .+ —— (监督|operator)\([^)]*\)' "$AFILE"; then
+      echo "[ask] 收到答复（签名校验通过）："
+      cat "$AFILE"
+      exit 0
+    fi
+    echo "[ask] 发现未签名的 answers/${TASK}-${SEQ}.md——视为无效（伪造或半成品），继续等待监督经 lint.py answer 落署名答复" >&2
   fi
   sleep 1
   WAITED=$((WAITED + 1))
 done
 
 cat >&2 <<EOF
-[ask] 超时（${TIMEOUT}s）无答复。降级指引：
+[ask] 超时（${TIMEOUT}s）无有效答复。降级指引：
   1) 按已知信息自决继续，并在 ACK 说明中记录「已问询 #${TASK}-${SEQ} 未获答复」；或
   2) 确实无法推进时，经 lint.py ack ${TASK} 'ACK(blocked): 等待问询答复 ${TASK}-${SEQ}；解除条件：监督 agent 答复 questions/ 对应问题' --as <名字>
 EOF

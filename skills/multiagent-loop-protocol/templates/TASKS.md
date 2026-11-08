@@ -15,6 +15,8 @@
   - 任务书: runbook：① 读 src/auth.rs:120 定位超时点 ② 修复并自测（不要发挥）
   - 验收: cargo test -p auth 全绿；grep -rn "timeout_ms = 0" src/ 无结果
   - 分支: peer/7-fix-login-timeout（并行任务才需要）
+  - 优先级: P1（可选，缺省 P2；P0>P1>P2>P3，取任务先高后小编号）
+  - 依赖: #5（可选；必须指向更小编号，依赖条目归档前本条目不可认领）
 
   CLAIM(执行(codex)): 1790000000
   ACK(done): 已修复。commit a1b2c3，cargo test -p auth 12 passed —— 执行(codex)
@@ -29,6 +31,13 @@
     ACK(done): 做了什么+证据（commit/测试结果） —— 执行(名字)
     ACK(blocked): 阻塞原因……；解除条件：…… —— 执行(名字)
     ACK(wontdo): 异议+证据 —— 执行(名字)
+  认领换人（仅监督/operator 经 lint.py reclaim 落盘）：
+    作废CLAIM(执行(旧名)): 原unix —— 监督(名) unix
+    CLAIM(执行(新名)): <unix 秒级整数>
+  长任务心跳（执行 agent 周期单行追加到 NOTIFY.md，防 CLAIM 被误判 stale）：
+    执行(名字) 心跳 <unix 秒级整数>
   审查结论（终态，落此后条目必须归档）：
     审查结论(通过|打回|接受wontdo): 复验证据 —— 监督(名字)
+  问询答复（仅监督/operator 经 lint.py answer 落盘，执行 agent 的 ask.sh 校验签名后消费）：
+    答复(监督(名字)): 复验证据 —— 监督(名字)
 ════════════════════════════════════════ -->

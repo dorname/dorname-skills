@@ -1,28 +1,41 @@
 #!/usr/bin/env python3
-"""MALP（malp/v1）任务清单与交付物校验器 + 回执/归档代落工具。
+"""MALP（malp/v1）任务清单与交付物校验器 + 回执/归档/答复/回收代落工具 + 全局视图。
 
 用法：
   lint.py [TASKS.md 路径] [result.md 路径]              校验（缺省向上查找 agent-collab/TASKS.md）
   lint.py ack <条目号> 'ACK(done): 说明' --as <名字>    代落 ACK 回执（自动补署名；--tasks 可指定路径）
-  lint.py claim <条目号> --as <名字>                    代落 CLAIM 认领
+  lint.py claim <条目号> --as <名字>                    代落 CLAIM 认领（校验依赖已归档）
   lint.py archive <条目号>                              终态归档（ARCHIVE.md + 移除条目 + malp-archive commit）
+  lint.py status [--stale-after 秒]                     全局视图（CLAIM 时效/stale 判定/信箱/归档汇总）
+  lint.py answer <条目号> <SEQ> "答复" --as <名> [--role 监督|operator]
+                                                        受控代落问询答复（带签名，防伪造）
+  lint.py reclaim <条目号> --as <新名> --by 监督(x)     作废旧 CLAIM 并留痕 + 落新 CLAIM（监督/operator 专属）
 
 校验规则（行号级报错，退出码 0 通过 / 1 违规 / 2 用法或自检失败）：
   - 文件头含 malp/v1；存在「## 进行中」区
   - 条目编号唯一且递增；头部必含 派单（监督(x)/operator(名字)）/ 任务书 / 验收
   - 监督派单必含预算档 S/M/L；operator 直派可省（缺省 S）但必含「复验」承担者
-  - CLAIM 一条目至多一行；有 ACK 必有 CLAIM
+  - 可选字段：- 优先级: P0-P3（缺省 P2）；- 依赖: #N[, #M]（必须指向更小编号）
+  - CLAIM 一条目至多一行；有 ACK 必有 CLAIM；「作废CLAIM」行须带监督/operator 署名留痕
   - ACK 定式：ACK(done|wontdo|blocked): 非空说明 —— 署名；blocked 说明必含「解除条件」
   - 审查结论(通过|打回|接受wontdo) 为终态：落有终态结论的条目不得残留进行中区（必须归档）
   - result.md 六字段：slug/outcome(done|wontdo|blocked)/updated_unix/turn/verified 三级/protocol=malp/v1
+并发安全（issue #2）：claim/ack/archive/reclaim 的「读-改-写-复验」整段在 TASKS.md.lock（flock）
+  临界区内执行；临时文件进程唯一（TASKS.md.tmp.<pid>）。无 fcntl 平台退化并警告。
 启动自检：TASKS.md 为软链时校验目标存在；当前目录位于 worktree 内而 TASKS.md 为实体文件时报「疑似私建副本」。
 """
 import argparse
+import contextlib
 import os
 import re
 import subprocess
 import sys
 import time
+
+try:
+    import fcntl
+except ImportError:  # 平台无 flock（如 Windows 原生）——写路径退化为无锁并警告
+    fcntl = None
 
 PROTOCOL = "malp/v1"
 ENTRY_RE = re.compile(r"^### (\d+)\. (.+)$")
@@ -35,6 +48,11 @@ REVIEWER_RE = re.compile(r"^- 复验: (operator 自担|监督\([\w .-]+\))$")
 CLAIM_RE = re.compile(r"^CLAIM\(执行\([\w .-]+\)\): \d+$")
 ACK_RE = re.compile(r"^ACK\((done|wontdo|blocked)\): .+ —— (监督|执行|operator)\([\w .-]+\)( [\d:TZ+-]+)?$")
 VERDICT_RE = re.compile(r"^审查结论\((通过|打回|接受wontdo)\): .+ —— (监督|执行|operator)\([\w .-]+\)( [\d:TZ+-]+)?$")
+PRIORITY_RE = re.compile(r"^- 优先级: (P0|P1|P2|P3)$")
+DEPS_RE = re.compile(r"^- 依赖: (#\d+)(, ?#\d+)*$")
+RECLAIM_RE = re.compile(r"^作废CLAIM\(执行\([\w .-]+\)\): \d+ —— (监督|operator)\([\w .-]+\)( \d+)?$")
+ANSWER_SIGNATURE_RE = re.compile(r"^答复\((监督|operator)\([\w .-]+\)\): .+ —— (监督|operator)\([\w .-]+\)")
+DEFAULT_STALE_AFTER = 4 * 3600  # CLAIM 租约缺省 4 小时（--stale-after 可调）
 RESULT_FIELDS = {
     "slug": re.compile(r"^.+$"),
     "outcome": re.compile(r"^(done|wontdo|blocked)$"),
@@ -48,6 +66,27 @@ RESULT_FIELDS = {
 def die(msg, code=2):
     print(f"[lint] {msg}", file=sys.stderr)
     sys.exit(code)
+
+
+@contextlib.contextmanager
+def tasks_lock(tasks_path):
+    """写路径互斥：flock 保护「读-改-写-复验」临界区，防并发丢失更新（issue #2）。
+
+    锁文件 TASKS.md.lock 为 agent-collab/ 运行态（被反向 ignore 忽略）。
+    无 fcntl 平台退化为无锁并警告——协议假定单机 unix 环境。"""
+    lock_path = tasks_path + ".lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            print("[lint] 警告：当前平台无 fcntl，本次写入未加互斥锁——并发 agent 场景请用 unix 环境或串行执行",
+                  file=sys.stderr)
+        yield
+    finally:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
 
 
 def find_tasks_path(explicit=None):
@@ -151,6 +190,18 @@ def validate_tasks(text):
             v.append((e["start"] + 2, f"条目 #{n} 缺「- 任务书:」"))
         if not any(ACCEPT_RE.match(ln) for ln in headers):
             v.append((e["start"] + 2, f"条目 #{n} 缺「- 验收:」断言"))
+        priorities = [ln for ln in headers if ln.startswith("- 优先级:")]
+        if priorities and not PRIORITY_RE.match(priorities[0]):
+            v.append((e["start"] + 2, f"条目 #{n} 优先级取值非法（P0/P1/P2/P3，缺省 P2）：{priorities[0]}"))
+        deps = [ln for ln in headers if ln.startswith("- 依赖:")]
+        if deps:
+            if not DEPS_RE.match(deps[0]):
+                v.append((e["start"] + 2, f"条目 #{n} 依赖语法非法（- 依赖: #N[, #M]，须指向更小编号）：{deps[0]}"))
+            else:
+                for dep in re.findall(r"#(\d+)", deps[0]):
+                    if int(dep) >= n:
+                        v.append((e["start"] + 2,
+                                  f"条目 #{n} 依赖 #{dep} 非法——依赖必须指向更小编号（编号递增特性天然防环）"))
         claims = [(no, ln) for no, ln in e["lines"] if ln.startswith("CLAIM(")]
         acks = [(no, ln) for no, ln in e["lines"] if ln.startswith("ACK(")]
         verdicts = [(no, ln) for no, ln in e["lines"] if ln.startswith("审查结论(")]
@@ -172,6 +223,10 @@ def validate_tasks(text):
                 v.append((no, f"条目 #{n} 审查结论语法非法（审查结论(通过|打回|接受wontdo): 说明 —— 署名）：{ln}"))
             else:
                 v.append((no, f"条目 #{n} 已落终态审查结论，必须归档（lint.py archive {n}），不得残留进行中区"))
+        voids = [(no, ln) for no, ln in e["lines"] if ln.startswith("作废CLAIM(")]
+        for no, ln in voids:
+            if not RECLAIM_RE.match(ln):
+                v.append((no, f"条目 #{n} 作废CLAIM 留痕语法非法（作废CLAIM(执行(名)): 原unix —— 监督/operator(x) [unix]）：{ln}"))
     for no, ln in _stray_receipts(text):
         v.append((no, f"游离回执行（不属于任何条目或格式非法）：{ln}"))
     return v
@@ -229,10 +284,16 @@ def run_validators(tasks_path, result_path):
 
 
 def _atomic_write(path, lines):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+    tmp = f"{path}.tmp.{os.getpid()}"  # 进程唯一：并发进程互不消费对方临时文件（issue #2）
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(tmp, path)
+    except OSError as e:
+        die(f"写 {os.path.basename(path)} 失败（{e}）——请重试；反复失败请检查磁盘与权限")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def _entry_block(lines, num):
@@ -248,6 +309,37 @@ def _entry_block(lines, num):
     if start is not None:
         return start, len(lines)
     return None, None
+
+
+def _archived_nums(tasks_path):
+    """ARCHIVE.md 中已归档条目编号集合（依赖满足判定用，issue #6）。"""
+    archive = os.path.join(os.path.dirname(os.path.abspath(tasks_path)), "ARCHIVE.md")
+    nums = set()
+    if os.path.exists(archive):
+        for ln in open(archive, encoding="utf-8"):
+            m = ENTRY_RE.match(ln)
+            if m:
+                nums.add(int(m.group(1)))
+    return nums
+
+
+def _notify_beats(path):
+    """NOTIFY.md 中每个执行名字的最后心跳/上岗 unix——stale 判定用（issue #3）。"""
+    beats = {}
+    if os.path.exists(path):
+        for ln in open(path, encoding="utf-8"):
+            m = re.match(r"^执行\(([\w .-]+)\) (?:上岗|心跳) (\d+)", ln)
+            if m:
+                beats[m.group(1)] = max(beats.get(m.group(1), 0), int(m.group(2)))
+    return beats
+
+
+def _owner_registered(collab, name):
+    """OWNERS.md 是否登记了主审(name)（issue #5：answer 监督答复的主审绑定）。"""
+    owners = os.path.join(collab, "OWNERS.md")
+    if not os.path.exists(owners):
+        return False
+    return any(re.match(rf"^主审\({re.escape(name)}\):", ln) for ln in open(owners, encoding="utf-8"))
 
 
 def insert_receipt(tasks_path, num, line):
@@ -275,13 +367,20 @@ def cmd_ack(args):
 
 def cmd_claim(args):
     text = open(args.tasks, encoding="utf-8").read()
+    archived = _archived_nums(args.tasks)
     for e in parse_entries(text) or []:
         if e["num"] != args.entry:
             continue
+        deps = [ln for _, ln in e["lines"] if ln.startswith("- 依赖:")]
+        if deps:
+            unsat = [int(x) for x in re.findall(r"#(\d+)", deps[0]) if int(x) not in archived]
+            if unsat:
+                die(f"条目 #{args.entry} 依赖未满足：#{'、#'.join(str(d) for d in unsat)} 尚未归档——"
+                    "R8 取任务规则：先完成依赖条目（status 查看依赖状态）")
         valid = [ln for _, ln in e["lines"] if CLAIM_RE.match(ln)]
         illegal = [ln for _, ln in e["lines"] if ln.startswith("CLAIM(") and not CLAIM_RE.match(ln)]
         if valid:
-            die(f"条目 #{args.entry} 已有 CLAIM（一时刻一条目一生效；换人由监督作废旧 CLAIM 并留痕）")
+            die(f"条目 #{args.entry} 已有 CLAIM（一时刻一条目一生效；换人由监督 reclaim 作废旧 CLAIM 并留痕）")
         if illegal:
             die(f"条目 #{args.entry} 存在语法非法的 CLAIM 行（{illegal[0]}）——"
                 "占位判定只认合法定式，请监督 agent 按 R9 清理该行后重试 claim")
@@ -321,24 +420,156 @@ def cmd_archive(args):
     run_validators(tasks, None)
 
 
+def cmd_status(args):
+    """全局视图（issue #3/#4）：进行中条目、CLAIM 时效与 stale、信箱、归档汇总。只读，退出码恒 0。"""
+    tasks = args.tasks
+    text = open(tasks, encoding="utf-8").read()
+    now = int(time.time())
+    stale_after = args.stale_after
+    collab = os.path.dirname(os.path.abspath(tasks))
+    beats = _notify_beats(os.path.join(collab, "NOTIFY.md"))
+    archived = _archived_nums(tasks)
+    entries = parse_entries(text) or []
+    print(f"[status] 协议 {PROTOCOL} ｜ 进行中 {len(entries)} 条 ｜ 已归档 {len(archived)} 条 ｜ stale 阈值 {stale_after}s")
+    for e in entries:
+        title_m = ENTRY_RE.match(text.splitlines()[e["start"]])
+        title = title_m.group(2) if title_m else "?"
+        headers = [ln for _, ln in e["lines"] if ln.startswith("- ")]
+        budget = next((ln.split(":", 1)[1].strip() for ln in headers if ln.startswith("- 预算档:")), "-")
+        priority = next((ln.split(":", 1)[1].strip() for ln in headers if ln.startswith("- 优先级:")), "P2")
+        dep_txt = ""
+        deps = next((ln for ln in headers if ln.startswith("- 依赖:")), "")
+        if deps:
+            dep_nums = [int(x) for x in re.findall(r"#(\d+)", deps)]
+            unsat = [d for d in dep_nums if d not in archived]
+            dep_txt = f" 依赖{dep_nums}" + (f"（未满足:{unsat}）" if unsat else "（已满足）")
+        claims = [(no, ln) for no, ln in e["lines"] if CLAIM_RE.match(ln)]
+        acks = [(no, ln) for no, ln in e["lines"] if ln.startswith("ACK(")]
+        verdicts = [(no, ln) for no, ln in e["lines"] if VERDICT_RE.match(ln)]
+        if claims:
+            m = re.match(r"^CLAIM\(执行\(([\w .-]+)\)\): (\d+)$", claims[0][1])
+            who, ts = m.group(1), int(m.group(2))
+            age = now - ts
+            beat = beats.get(who)
+            alive = beat is not None and beat > ts and now - beat <= stale_after
+            flag = " ⚠STALE(疑似失联，监督可 reclaim)" if (age > stale_after and not alive) else ""
+            claim_txt = f"CLAIM 执行({who}) {age}s{flag}"
+        else:
+            claim_txt = "无 CLAIM（可认领）"
+        ack_txt = f"ACK×{len(acks)}" if acks else "无 ACK"
+        tail = f" ｜ 终态结论待归档" if verdicts else ""
+        print(f"  #{e['num']} [{priority}] 预算{budget} {title}{dep_txt}")
+        print(f"      {claim_txt} ｜ {ack_txt}{tail}")
+    qdir, adir = os.path.join(collab, "questions"), os.path.join(collab, "answers")
+    qs = sorted(os.listdir(qdir)) if os.path.isdir(qdir) else []
+    answered = set(os.listdir(adir)) if os.path.isdir(adir) else []
+    pending = [q for q in qs if q not in answered]
+    unsigned = []
+    for a in sorted(answered):
+        txt = open(os.path.join(adir, a), encoding="utf-8").read()
+        if not ANSWER_SIGNATURE_RE.search(txt):
+            unsigned.append(a)
+    print(f"[status] 问询信箱：待答复 {len(pending)}（{', '.join(pending) or '-'}）｜ "
+          f"未签名答复 {len(unsigned)}（{', '.join(unsigned) or '-'}）")
+    sys.exit(0)
+
+
+def cmd_answer(args):
+    """受控代落问询答复（issue #5）：带签名，监督角色校验 OWNERS.md 主审登记。"""
+    collab = os.path.dirname(os.path.abspath(args.tasks))
+    adir = os.path.join(collab, "answers")
+    os.makedirs(adir, exist_ok=True)
+    afile = os.path.join(adir, f"{args.entry}-{args.seq}.md")
+    if os.path.exists(afile):
+        die(f"answers/{args.entry}-{args.seq}.md 已存在——一问一答，不重复落")
+    if args.role == "监督" and not _owner_registered(collab, args.as_name):
+        die(f"OWNERS.md 未登记主审({args.as_name})——先按 R7 登记主审域（单行追加），"
+            "或使用 --role operator（operator 答复免主审登记）")
+    line = f"答复({args.role}({args.as_name})): {args.message} —— {args.role}({args.as_name})"
+    with open(afile, "w", encoding="utf-8") as f:
+        f.write(f"时间: {int(time.time())}\n{line}\n")
+    print(f"[answer] 已落答复：answers/{args.entry}-{args.seq}.md")
+    print(f"[answer] 执行 agent 的 ask.sh 将校验签名后消费本答复")
+
+
+def cmd_reclaim(args):
+    """作废旧 CLAIM 并留痕 + 落新 CLAIM（issue #3）：仅监督/operator，已有 ACK 时拒绝。
+    注意：临界区由 main 分发处统一加锁（flock 同进程不同 fd 会自死锁），此处不得重复加锁。"""
+    tasks = args.tasks
+    by = args.by_name.strip()
+    if not re.fullmatch(r"(监督|operator)\([\w .-]+\)", by):
+        die("reclaim 仅监督/operator 可调用：--by 须为 监督(x) 或 operator(x)")
+    lines = open(tasks, encoding="utf-8").read().splitlines()
+    start, end = _entry_block(lines, args.entry)
+    if start is None:
+        die(f"条目 #{args.entry} 不在进行中区")
+    block = lines[start:end]
+    claims = [(i, ln) for i, ln in enumerate(block) if CLAIM_RE.match(ln)]
+    if not claims:
+        die(f"条目 #{args.entry} 无生效 CLAIM，无需 reclaim")
+    if any(ln.startswith("ACK(") for ln in block):
+        die(f"条目 #{args.entry} 已有 ACK（工作可能已交付）——reclaim 拒绝，请监督人工裁决后按 R9 手工处理")
+    old_line = claims[0][1]
+    m = re.match(r"^CLAIM\(执行\(([\w .-]+)\)\): (\d+)$", old_line)
+    old_name, old_ts = m.group(1), m.group(2)
+    now = int(time.time())
+    void_line = f"作废CLAIM(执行({old_name})): {old_ts} —— {by} {now}"
+    new_line = f"CLAIM(执行({args.as_name})): {now}"
+    idx = start + claims[0][0]
+    lines[idx] = void_line           # 原 CLAIM 位置替换为作废留痕（R5：改判显式作废旧条目）
+    lines.insert(idx + 1, new_line)
+    _atomic_write(tasks, lines)
+    print(f"[reclaim] 条目 #{args.entry}：{old_line} → 已作废并留痕；新认领 {new_line}")
+    run_validators(tasks, None)
+
+
 def main():
     argv = sys.argv[1:]
-    if argv and argv[0] in ("ack", "claim", "archive"):
+    if argv and argv[0] in ("ack", "claim", "archive", "status", "answer", "reclaim"):
         cmd = argv[0]
         ap = argparse.ArgumentParser(prog=f"lint.py {cmd}")
+        if cmd == "status":
+            ap.add_argument("--stale-after", type=int, default=DEFAULT_STALE_AFTER,
+                            help=f"CLAIM stale 阈值秒数（缺省 {DEFAULT_STALE_AFTER}，即 4 小时）")
+            ap.add_argument("--tasks", help="TASKS.md 路径（缺省向上查找）")
+            args = ap.parse_args(argv[1:])
+            args.cmd = cmd
+            args.tasks = find_tasks_path(args.tasks)
+            self_check(args.tasks)
+            cmd_status(args)
+            return
+        if cmd == "answer":
+            ap.add_argument("entry", type=int)
+            ap.add_argument("seq", type=int, help="问询序号（questions/<entry>-<seq>.md 的 seq）")
+            ap.add_argument("message", help="答复内容")
+            ap.add_argument("--as", dest="as_name", required=True, help="监督/operator 名字")
+            ap.add_argument("--role", choices=("监督", "operator"), default="监督",
+                            help="答复角色（缺省监督，须 OWNERS.md 主审登记）")
+            ap.add_argument("--tasks", help="TASKS.md 路径（缺省向上查找）")
+            args = ap.parse_args(argv[1:])
+            args.cmd = cmd
+            args.tasks = find_tasks_path(args.tasks)
+            self_check(args.tasks)
+            cmd_answer(args)
+            return
         ap.add_argument("entry", type=int)
         if cmd == "ack":
             ap.add_argument("ack_line")
-        ap.add_argument("--as", dest="as_name", required=(cmd != "archive"),
-                        help="署名名字（archive 不需要）")
+        if cmd == "reclaim":
+            ap.add_argument("--as", dest="as_name", required=True, help="新认领执行者名字")
+            ap.add_argument("--by", dest="by_name", required=True, help="作废署名：监督(x) 或 operator(x)")
+        else:
+            ap.add_argument("--as", dest="as_name", required=(cmd != "archive"),
+                            help="署名名字（archive 不需要）")
         ap.add_argument("--tasks", help="TASKS.md 路径（缺省向上查找）")
         args = ap.parse_args(argv[1:])
         args.cmd = cmd
         args.tasks = find_tasks_path(args.tasks)
         self_check(args.tasks)
-        {"ack": cmd_ack, "claim": cmd_claim, "archive": cmd_archive}[cmd](args)
+        with tasks_lock(args.tasks):
+            {"ack": cmd_ack, "claim": cmd_claim, "archive": cmd_archive, "reclaim": cmd_reclaim}[cmd](args)
         return
-    ap = argparse.ArgumentParser(description="MALP lint / 回执代落 / 归档收口")
+    ap = argparse.ArgumentParser(description="MALP lint / 回执代落 / 归档收口 / 全局视图 / 问询答复 / 认领回收")
     ap.add_argument("tasks", nargs="?", help="TASKS.md 路径（缺省向上查找）")
     ap.add_argument("result", nargs="?", help="result.md 路径（可选）")
     args = ap.parse_args(argv)

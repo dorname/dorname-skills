@@ -17,7 +17,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 - **角色**：`operator`（人：终审/审批/可直派）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
 - **账本**：`agent-collab/TASKS.md`（进行中条目，唯一权威）+ `ARCHIVE.md`（归档历史，进 git）
 - **回执定式**：`CLAIM(执行(x)): <unix 秒级整数>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
-- **规则 R1-R9**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审）；R8 认领与取任务（指派优先；兜底取最小编号无 CLAIM 无未消解 ACK 条目；先 CLAIM 再动手）；R9 写权限三分（执行只追加回执/监督改结构且改前重读全文/operator 无限制）
+- **规则 R1-R9**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目——经 `lint.py reclaim` 落「作废CLAIM」留痕）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审；问询答复经 `lint.py answer` 须匹配主审登记）；R8 认领与取任务（指派优先；兜底取**优先级最高、同级最小编号**、无 CLAIM、无未消解 ACK、**依赖已归档**条目；先 CLAIM 再动手；长任务周期心跳 NOTIFY.md 防 stale 误判）；R9 写权限三分（执行只追加回执/questions/、监督改结构且改前重读全文、answers/ 仅监督或 operator 经 `lint.py answer` 写、operator 无限制）
 - **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法（名字可含字母数字下划线、空格、连字符、点号，模型名如 `gemini-2.5-pro`、`gpt-5.1` 可直接署名）
 
 ## 使用步骤
@@ -62,16 +62,19 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 | 命令 | 用途 |
 |---|---|
 | `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
-| `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳） |
+| `lint.py status [--stale-after 秒]` | 全局视图：进行中条目、CLAIM 时效与 ⚠STALE（综合 NOTIFY 心跳）、依赖满足状态、问询信箱、归档汇总 |
+| `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳；依赖未归档机械拒绝） |
 | `lint.py ack <条目号> 'ACK(done): 说明' --as <名字>` | 代落 ACK 回执（自动补署名并复验） |
 | `lint.py archive <条目号>` | 终态归档（校验结论→append ARCHIVE.md→移除条目→`malp-archive: N` commit，不 push） |
-| `agent-collab/scripts/ask.sh --task 7 "问题" --tried "已试"` | 问询监督 agent（90s 超时降级，限 3 次） |
-| `agent-collab/scripts/watch.sh start / stop` | 监督侧后台监控（watch.pid / watch.log） |
+| `lint.py answer <条目号> <SEQ> "答复" --as <名> [--role 监督\|operator]` | 受控代落问询答复（带签名防伪造；监督须 OWNERS.md 主审登记） |
+| `lint.py reclaim <条目号> --as <新名> --by 监督(x)` | 失联/换人回收：作废旧 CLAIM 留痕 + 新 CLAIM（已有 ACK 拒绝） |
+| `agent-collab/scripts/ask.sh --task 7 "问题" --tried "已试"` | 问询监督 agent（90s 超时降级，限 3 次；答复须带签名，无签名 answers 视为伪造忽略） |
+| `agent-collab/scripts/watch.sh start [--notify-cmd 模板] / stop` | 监督侧后台监控 + 反向唤醒（模板经 bash -c 执行，回执行由环境变量 `$MALP_LINE` 提供 / tmux `malp-sup-*` 探测 / 纯日志降级） |
 | `agent-collab/scripts/worktree.sh create/enter/remove 7-slug [--force]` | 隔离工作区（软链五件套 + 主树主权 + 未合并保护） |
 
 ## 注意事项
 
-- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性不机械校验（换人由监督作废旧 CLAIM 并留痕）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）
