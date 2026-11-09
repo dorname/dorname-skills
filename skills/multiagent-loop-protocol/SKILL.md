@@ -23,6 +23,12 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ## 使用步骤
 
+> **安装到 CLI 个人 skills 目录（本仓库场景，init 之前可选）**：
+> `bash skills/multiagent-loop-protocol/scripts/install.sh`——缺省软链安装到 claude（`~/.claude/skills/`）与 codex（`~/.codex/skills/`）；
+> `--cli claude|codex|agents` 选目标、`--mode copy` 复制安装、`--force` 冲突时备份重装、`--uninstall` 卸载。
+> 断链自动修复；HOME 取脚本内 `${HOME}`，不依赖调用方 `~` 展开。安装后**新开会话**生效。
+> 注意：skill 安装只是让 AI 认识本协议；在具体项目里启用协作仍需走下面的 init 铺设。
+
 ### 模式 init — 铺设（首次或新机器，幂等绝不覆盖）
 
 1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
@@ -94,6 +100,7 @@ MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法�
 
 | 命令 | 用途 |
 |---|---|
+| `scripts/install.sh [--cli claude\|codex\|agents\|both] [--mode link\|copy] [--force] [--uninstall]` | 安装本 skill 到 CLI 个人 skills 目录（缺省 both=claude+codex 软链；断链自动修复；冲突默认拒绝、--force 先 mv 备份绝不删用户数据；copy 模式带 .malp-install.json 溯源；安装后校验失败自动回滚） |
 | `agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude\|codex\|gemini] [--cmd-template <模板>] / stop` | 一键拉起/停止完整开发团队（GOAL.md 落盘 + 信道降级链 L1 herdr[专用 workspace + agent start + prompt 注入，自动处理首次 trust 确认] → L2 tmux → L3 手动清单） |
 | `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
 | `lint.py status [--stale-after 秒]` | 全局视图：进行中条目、CLAIM 时效与 ⚠STALE（综合 NOTIFY 心跳）、依赖满足状态、问询信箱、归档汇总 |
