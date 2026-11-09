@@ -18,6 +18,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 - **账本**：`agent-collab/TASKS.md`（进行中条目，唯一权威）+ `ARCHIVE.md`（归档历史，进 git）
 - **回执定式**：`CLAIM(执行(x)): <unix 秒级整数>`（认领）与 `ACK(done|wontdo|blocked): 说明 —— 署名`（交付/异议/阻塞）——均经 `lint.py claim|ack` 代落
 - **规则 R1-R10**（要点）：R1 ACK 定式与 wontdo 分歧规则（监督只能接受或升级 operator，不得重复打回）；R2 诚实验证声明（verified/partially/unverified，复验不符即违例）；R3 升级分级（执行自决→监督裁决→operator 裁决，权限动作永远归人）；R4 工作区共存（只 add 自己文件、禁 `git add -A`、运行态五件套永远经 `agent-collab/` 路径）；R5 指导幂等（编号条目、归档后不重放、改判显式作废旧条目——经 `lint.py reclaim` 落「作废CLAIM」留痕）；R6 版本协商（`malp/v1`，不一致报错人工处理）；R7 主审登记（OWNERS.md，单主审；问询答复经 `lint.py answer` 须匹配主审登记）；R8 认领与取任务（指派优先；兜底取**优先级最高、同级最小编号**、无 CLAIM、无未消解 ACK、**依赖已归档**条目；先 CLAIM 再动手；长任务周期心跳 NOTIFY.md 防 stale 误判）；R9 写权限三分（执行只追加回执/questions/、监督改结构且改前重读全文、answers/ 仅监督或 operator 经 `lint.py answer` 写、operator 无限制）；R10 编排与全流程闭环（架构师：目标读 GOAL.md → 拆图三律[依赖只指向更小编号天然无环、验收可机械判定、单条目 S/M 不跨模块] → `team.sh start` 拉起团队 → watch 反向唤醒驱动流转 → 复验归档 → 里程碑边界复核 → 全图完成度 100% 产交付汇报上报 operator；push/权限动作永远归人）
+- **主从集成（协议嵌套）**：MALP 与宿主工程方法论（如 OpenLogos）双向嵌套——模式一 MALP 主控（**条目即授权凭证**：涉宿主守卫范围条目须写「- 依据: 提案 <slug> 已授权」，agent 无依据先问不动手）；模式二宿主主控（实现阶段 `team.sh --goal` 引用宿主提案，拆图不超提案范围）；三通用规则：主协议显式声明 / 单一变更入口 / 人类确认点永远浮到 operator（详见「协议嵌套（主从集成）」章节）
 - **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法（名字可含字母数字下划线、空格、连字符、点号，模型名如 `gemini-2.5-pro`、`gpt-5.1` 可直接署名）
 
 ## 使用步骤
@@ -33,7 +34,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
    !agent-collab/ARCHIVE.md
    !agent-collab/scripts/
    ```
-5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）
+5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）。注入段含主从集成执行适配规则（条目即授权凭证）；宿主方法论项目（如 OpenLogos）建议同时在指令文件声明主控协议（见「协议嵌套（主从集成）」章节）
 6. 信道探测（依次）：`command -v herdr` 存在→L1 agent prompt 注入；tmux 会话 `malp-exec-*` 存在→L2 send-keys；都没有→L3 手动模式（NOTIFY.md 指针 + operator 人工拉起）
 7. 打印上岗指引：首行固定「本项目唤醒信道：…」+ `templates/onboarding.md` 的上岗位词 + 直派示例 + **风险警告：进行中条目不进版本库，`git clean -fdx` / 误删 TASKS.md 会丢失未归档条目（已归档历史在 ARCHIVE.md，无损）**
 
@@ -65,6 +66,30 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 5. 交付：自验并声明级别（R2）→ 只 commit 不 push + result.md（六字段模板 `templates/result.md`）→ `lint.py ack <条目号> 'ACK(done): 证据' --as <名字>`
 6. 落回执后自跑 `lint.py`，非零自行修正再收工
 
+### 协议嵌套（主从集成）— 与宿主工程方法论共存
+
+MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法论（如 OpenLogos）管工作流规格（做什么、凭什么改、怎么追溯）。两维度正交，可双向嵌套：**任何时刻只有一条主控制流，副协议是主控制流某个节点上被调用的执行子程序**；调用边界固定两件事——交接输入（主协议工件 → 副协议输入）与汇聚输出（副协议验收 → 主协议判据）。
+
+**三条通用规则**：
+
+1. **主协议声明**：项目里谁是控制流主人由显式声明决定（AGENTS.md/CLAUDE.md 注入段或 GOAL.md 一行，如「主控协议：MALP」/「主控协议：OpenLogos，MALP 为实现引擎」）；各角色上岗先读声明再决定行为。
+2. **单一变更入口**：MALP 主时入口 = operator 定目标（派单即授权）；宿主方法论主时入口 = 该方法论的变更守卫（如 OpenLogos guard）。任何时刻只有一个。
+3. **人类确认点永远浮到 operator**：嵌套再深也不允许 agent 代行权（merge/verify/archive/push）；agent 只能在派单边界核对前置状态是否满足。
+
+**模式一：MALP 主控 ⊃ 宿主方法论为 agent 内部干活规范**
+
+- 难点：被派单的 agent 无权运行宿主变更入口（如 `openlogos change` 是人类确认点）→ 会卡死或违规。
+- 解法 = **条目即授权凭证**：架构师派单前核对宿主前置已由 operator 满足（提案已建/已 merge/守卫存在），涉宿主守卫范围的条目任务书写「- 依据: 提案 <slug> 已授权，本条目在其范围内」。
+- 执行适配（已进注入段第 8 条）：条目含「依据」→ 视为已授权，改动范围以条目为准；项目有宿主守卫而条目无「依据」→ 先 `ask.sh` 问监督，禁止动手。
+- 宿主方法论的人类确认点不上移丢失：架构师只在派单边界核对状态，行权仍归 operator。
+
+**模式二：宿主方法论主控 ⊃ MALP 为实现引擎**
+
+- 触发点：宿主流程进入实现阶段（如 OpenLogos Step 5）时，operator 授权后 `agent-collab/scripts/team.sh start --goal "按 <提案路径>/tasks.md 实现"`（GOAL.md 自由文本，脚本零改动）。
+- 架构师纪律（已进上岗词）：拆图以该提案任务清单为输入，条目不得超出提案范围；发现范围外工作 → 上报 operator，禁止把新变更意图藏进任务切片。
+- 宿主守卫天然是条目范围上界（执行 R4「只 add 自己文件」天然兼容）。
+- **两级验收语义分开**：MALP 条目归档 = 任务级完成；宿主 verify/archive = 工程级闭环；全图完成度 100% ≠ 宿主归档，交付汇报须明示宿主流程状态。
+
 ## 脚本速查（init 后位于目标项目 `agent-collab/scripts/`）
 
 | 命令 | 用途 |
@@ -83,7 +108,7 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ## 注意事项
 
-- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起走 L1 herdr（server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词）→ L2 tmux → L3 手动清单；`--cmd-template` 仅作用于 L2/L3，按 CLI 缺省预置 claude/codex/gemini 的非交互启动命令，各 CLI 版本差异可能需自行调整；herdr 非 L1 时 agent 由 tmux 会话承载，无 herdr 的 agent_status 观测面；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起走 L1 herdr（server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词）→ L2 tmux → L3 手动清单；`--cmd-template` 仅作用于 L2/L3，按 CLI 缺省预置 claude/codex/gemini 的非交互启动命令，各 CLI 版本差异可能需自行调整；herdr 非 L1 时 agent 由 tmux 会话承载，无 herdr 的 agent_status 观测面；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）；注入段与上岗词是 init 时的快照拷贝，MALP skill 升级（如主从集成条款）后已铺设项目不会自动获得新条款——需手动同步 AGENTS.md 中的 MALP 注入段并重新下发各角色上岗词，重跑 init 不会覆盖已铺设资产（直接删 agent-collab/ 重铺会丢失进行中条目，慎用）；「依据:」字段是条目任务书的自由文本行（lint 不校验其内容，授权核对是 agent 纪律——模式一下监督复验时须核对条目「依据」与宿主守卫范围一致）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）
