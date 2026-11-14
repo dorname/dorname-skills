@@ -24,19 +24,27 @@ ALLOW_ENTRIES=(
   'Bash(bash */agent-collab/scripts/watch.sh*)'
   'Bash(bash agent-collab/scripts/ask.sh*)'
   'Bash(bash */agent-collab/scripts/ask.sh*)'
+  'Bash(bash agent-collab/scripts/worktree.sh*)'
+  'Bash(bash */agent-collab/scripts/worktree.sh*)'
+  'Bash(python3 agent-collab/scripts/worktree.sh*)'
+  'Bash(python3 */agent-collab/scripts/worktree.sh*)'
 )
-# worktree.sh / install.sh 不入集：前者仅并行任务低频使用、后者一次性安装——
-# 用到时 AI 请求一次确认不构成编排断点（断点定义：每轮循环都要按的高频命令）。
+# worktree.sh 必入集（fix-e2e-findings 实证教训）：R8 要求并行任务先建 worktree——协议命令
+# 在无人值守 agent 下弹确认 = 永久卡死（演练中 Codex 卡死 2 次）。
+# install.sh 仍不入集：装机是 operator 交互场景，非无人值守 agent 命令。
 
-TOOL="both"; PROJECT=""; REMOVE=0; DRY=0
+TOOL="both"; PROJECT=""; REMOVE=0; DRY=0; CODEX_POLICY="never"
 usage() {
-  echo >&2 "用法：permissions.sh [--tool claude|codex|both] [--project <dir>] [--remove] [--dry-run]"
+  echo >&2 "用法：permissions.sh [--tool claude|codex|both] [--project <dir>] [--codex-policy on-request|never] [--remove] [--dry-run]"
+  echo >&2 "  --codex-policy  codex 侧 approval_policy（缺省 never——无人值守 agent 必需，沙箱兜底；"
+  echo >&2 "                  on-request 会对沙箱外命令弹确认，无人值守场景即死锁，仅交互使用时回退）"
   exit 2
 }
 while [ $# -gt 0 ]; do
   case "$1" in
     --tool) TOOL="${2:-}"; case "$TOOL" in claude|codex|both) ;; *) echo "[perm] --tool 取值非法：$TOOL" >&2; exit 2 ;; esac; shift 2 ;;
     --project) PROJECT="${2:-}"; [ -n "$PROJECT" ] || usage; shift 2 ;;
+    --codex-policy) CODEX_POLICY="${2:-}"; case "$CODEX_POLICY" in on-request|never) ;; *) echo "[perm] --codex-policy 取值非法：$CODEX_POLICY" >&2; exit 2 ;; esac; shift 2 ;;
     --remove) REMOVE=1; shift ;;
     --dry-run) DRY=1; shift ;;
     -h|--help) usage ;;
@@ -106,14 +114,15 @@ PY
 
 # —— codex 侧：config.toml managed 标记（裸键插首个 [table] 前 + table 块追加尾部）——
 codex_side() {
-  MALP_MODE="$MODE" MALP_DRY="$DRYFLAG" \
+  MALP_MODE="$MODE" MALP_DRY="$DRYFLAG" MALP_POLICY="$CODEX_POLICY" \
   python3 - "$PROJECT/.codex/config.toml" <<'PY'
 import os, sys
 path, mode, dry = sys.argv[1], os.environ["MALP_MODE"], os.environ.get("MALP_DRY") == "1"
+policy = os.environ.get("MALP_POLICY", "never")
 KEY, MARK = "approval_policy", "managed-by-malp"
 TABLE = "[sandbox_workspace_write]"
 BEGIN, END = "# BEGIN MALP permissions（permissions.sh --remove 撤销）", "# END MALP permissions"
-KEY_LINE = f'{KEY} = "on-request"  # {MARK}'
+KEY_LINE = f'{KEY} = "{policy}"  # {MARK}'
 TBL_LINE = f"{TABLE}  # {MARK}"
 BLOCK = ["", BEGIN, TBL_LINE, "network_access = false", END]
 
@@ -170,6 +179,11 @@ if mode == "add":
             print(f"[perm] codex 已写入 {path}")
         print("[perm] codex 提示：Codex 无命令级白名单（untrusted 已于 0.149 退役），"
               "此为项目级策略；仅 trusted 项目生效，首次打开需信任")
+        if policy == "never":
+            print("[perm] codex 风险明示：approval_policy=never = 沙箱外命令不再询问——无人值守必需；"
+                  "安全边界由 [sandbox_workspace_write] 承担（网络禁用、写入限工作区）")
+        else:
+            print("[perm] codex 提示：on-request 保守策略——无人值守 agent 场景会因确认屏死锁，仅交互使用")
 else:
     if base == original:
         print("[perm] codex：无需变更（幂等）")

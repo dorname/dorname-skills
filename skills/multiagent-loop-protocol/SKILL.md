@@ -32,22 +32,23 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 ### 模式 init — 铺设（首次或新机器，幂等绝不覆盖）
 
 1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
-2. 复制本 skill 的 `templates/TASKS.md`、`templates/ARCHIVE.md`、`templates/OWNERS.md`、`templates/NOTIFY.md` → `agent-collab/`；创建空 `questions/`、`answers/`
+2. 复制本 skill 的整个 `templates/` 目录 → `agent-collab/templates/`（**模板源进版本库**：team.sh 模板探测项目内优先，脱离本仓库也能拉起团队）；四件套 `TASKS.md`、`ARCHIVE.md`、`OWNERS.md`、`NOTIFY.md` 从中铺到 `agent-collab/` 根；创建空 `questions/`、`answers/`
 3. 复制 `scripts/` 五脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）
-4. `.gitignore` 追加反向规则三行（目录需先豁免自身才能 re-include 内容）：
+4. `.gitignore` 追加反向规则四行（目录需先豁免自身才能 re-include 内容）：
    ```gitignore
    agent-collab/*
    !agent-collab/ARCHIVE.md
    !agent-collab/scripts/
+   !agent-collab/templates/
    ```
 5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）。注入段含主从集成执行适配规则（条目即授权凭证）；宿主方法论项目（如 OpenLogos）建议同时在指令文件声明主控协议（见「协议嵌套（主从集成）」章节）
-6. 信道探测（依次）：`command -v herdr` 存在→L1 agent prompt 注入；tmux 会话 `malp-exec-*` 存在→L2 send-keys；都没有→L3 手动模式（NOTIFY.md 指针 + operator 人工拉起）
+6. 信道探测（两态，tmux 信道已移除）：`command -v herdr` 存在且 server running → herdr prompt 注入；否则 → 手动模式（NOTIFY.md 指针 + operator 人工拉起）
 7. 打印上岗指引：首行固定「本项目唤醒信道：…」+ `templates/onboarding.md` 的上岗位词 + 直派示例 + **风险警告：进行中条目不进版本库，`git clean -fdx` / 误删 TASKS.md 会丢失未归档条目（已归档历史在 ARCHIVE.md，无损）**
-8. （可选，询问 operator 后执行）免确认权限配置：`agent-collab/scripts/permissions.sh`——claude 侧 `.claude/settings.json` 命令级白名单（协议脚本 8 条）+ codex 侧 `.codex/config.toml` 项目级策略；`--remove` 撤销 / `--dry-run` 预览。**配置权限本身是确认点：必须 operator 明确同意后才写**；白名单只含协议脚本，`git push` / `openlogos *` 等人类确认点命令永远不进白名单
+8. （可选，询问 operator 后执行）免确认权限配置：`agent-collab/scripts/permissions.sh`——claude 侧 `.claude/settings.json` 命令级白名单（协议脚本 12 条，**worktree.sh 必入集**：R8 并行取任务先建 worktree，无人值守弹确认 = 卡死）+ codex 侧 `.codex/config.toml` 项目级策略（**缺省 `approval_policy = "never"`**——无人值守必需，沙箱 workspace-write 兜底；交互使用可 `--codex-policy on-request` 回退）；`--remove` 撤销 / `--dry-run` 预览。**配置权限本身是确认点：必须 operator 明确同意后才写**；白名单只含协议脚本，`git push` / `openlogos *` 等人类确认点命令永远不进白名单
 
 ### 模式 architect — 架构师上岗（operator 确定目标后的全流程编排入口）
 
-1. operator 确定目标：`agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude|codex|gemini]`（写入 GOAL.md + 拉起架构师与 N 个执行 agent）。**拉起信道缺省 auto：herdr 缺省优先**（降级链 herdr → tmux → L3 手动清单），启动输出首行明示当前信道；`--channel herdr|tmux|manual` 显式指定时只走该信道、不可用即报错不静默降级。**按角色混合 CLI**：`--arch-cli` / `--exec-cli` 分别指定（缺省继承 --cli），`--exec-cli claude,codex` 按编号轮流分配——架构师 claude + 执行 codex 或混合团队
+1. operator 确定目标：`agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude|codex|gemini]`（写入 GOAL.md + 拉起架构师与 N 个执行 agent）。**拉起信道缺省 auto：herdr 缺省优先**（两跳降级链 herdr → 手动清单，tmux 信道已移除），启动输出首行明示当前信道；`--channel herdr|manual` 显式指定时只走该信道、不可用即报错不静默降级。**布局 `--layout tab|split`**：缺省 tab 每 agent 独立标签页；`--layout split` 在 herdr root 窗口纵向分屏（`pane split --direction down` 链式下分）——一个界面同屏观察全团队，仅 herdr 信道适用。**按角色混合 CLI**：`--arch-cli` / `--exec-cli` 分别指定（缺省继承 --cli），`--exec-cli claude,codex` 按编号轮流分配——架构师 claude + 执行 codex 或混合团队
 2. 架构师上岗：读协议资产与 GOAL.md → OWNERS.md 登记主审 → 按 R10 规划三律把目标拆为编号条目依赖图（任务书+验收断言+预算档+优先级+依赖+可选里程碑）写入 TASKS.md；目标含糊或验收不可判定 → 停下向 operator 提问，禁止猜
 3. `watch.sh start --notify-cmd`（反向唤醒）；依赖解锁条目被执行 agent 按 R8 自动取走，架构师按 ACK 独立复验 → 审查结论 → `lint.py archive` 归档
 4. 里程碑边界（该里程碑条目全归档）：`lint.py status` 查全图完成度，NOTIFY.md 落里程碑复核汇报
@@ -102,8 +103,8 @@ MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法�
 | 命令 | 用途 |
 |---|---|
 | `scripts/install.sh [--cli claude\|codex\|agents\|both] [--mode link\|copy] [--force] [--uninstall]` | 安装本 skill 到 CLI 个人 skills 目录（缺省 both=claude+codex 软链；断链自动修复；冲突默认拒绝、--force 先 mv 备份绝不删用户数据；copy 模式带 .malp-install.json 溯源；安装后校验失败自动回滚） |
-| `agent-collab/scripts/permissions.sh [--tool claude\|codex\|both] [--project <dir>] [--remove] [--dry-run]` | 协作脚本免确认权限配置（claude：settings.json permissions.allow 命令级白名单 8 条，保留用户既有配置；codex：config.toml 项目级策略标记块——Codex 无命令级白名单，untrusted 已退役；幂等可撤销；白名单绝不含 git push / openlogos 等人类确认点命令） |
-| `agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude\|codex\|gemini] [--arch-cli <cli>] [--exec-cli <cli[,cli...]>] [--channel auto\|herdr\|tmux\|manual] [--cmd-template <模板>] / stop` | 一键拉起/停止完整开发团队（GOAL.md 落盘 + 信道：缺省 auto = **herdr 缺省优先**[专用 workspace + agent start --kind + prompt 注入，自动处理首次 trust 确认] → L2 tmux → L3 手动清单；显式 --channel 不可用即报错不静默降级。按角色 CLI：--arch-cli/--exec-cli，逗号列表按编号轮流——拉起新的 claude 或 codex 混合团队） |
+| `agent-collab/scripts/permissions.sh [--tool claude\|codex\|both] [--project <dir>] [--codex-policy on-request\|never] [--remove] [--dry-run]` | 协作脚本免确认权限配置（claude：settings.json permissions.allow 命令级白名单 12 条——worktree.sh 必入集，保留用户既有配置；codex：config.toml 项目级策略标记块，缺省 `approval_policy = "never"` 无人值守必需[沙箱兜底]、`--codex-policy on-request` 交互回退——Codex 无命令级白名单，untrusted 已退役；幂等可撤销；白名单绝不含 git push / openlogos 等人类确认点命令） |
+| `agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude\|codex\|gemini] [--arch-cli <cli>] [--exec-cli <cli[,cli...]>] [--channel auto\|herdr\|manual] [--layout tab\|split] [--cmd-template <模板>] / stop` | 一键拉起/停止完整开发团队（GOAL.md 落盘 + 信道：缺省 auto = **herdr 缺省优先**[专用 workspace + agent start --kind + prompt 注入，自动处理首次 trust 确认] → 手动清单，tmux 信道已移除；显式 --channel 不可用即报错不静默降级。布局：tab 独立标签页缺省 / split root 窗口纵向分屏同屏共视[仅 herdr]。按角色 CLI：--arch-cli/--exec-cli，逗号列表按编号轮流——拉起新的 claude 或 codex 混合团队。模板探测：项目内 `agent-collab/templates/`（init 铺设，优先）→ `$MALP_TEMPLATES` 回退 → 源仓库向上探测；`--cmd-template` 仅手动清单） |
 | `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
 | `lint.py status [--stale-after 秒]` | 全局视图：进行中条目、CLAIM 时效与 ⚠STALE（综合 NOTIFY 心跳）、依赖满足状态、问询信箱、归档汇总 |
 | `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳；依赖未归档机械拒绝） |
@@ -112,12 +113,12 @@ MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法�
 | `lint.py answer <条目号> <SEQ> "答复" --as <名> [--role 监督\|operator] [--force]` | 受控代落问询答复（带签名防伪造；监督须 OWNERS.md 主审登记；`--force` 仅可覆盖无签名占坑文件） |
 | `lint.py reclaim <条目号> --as <新名> --by 监督(x)` | 失联/换人回收：作废旧 CLAIM 留痕 + 新 CLAIM（已有 ACK 拒绝） |
 | `agent-collab/scripts/ask.sh --task 7 "问题" --tried "已试"` | 问询监督 agent（90s 超时降级，限 3 次；答复须带签名，无签名 answers 视为伪造忽略） |
-| `agent-collab/scripts/watch.sh start [--notify-cmd 模板] / stop` | 监督侧后台监控 + 反向唤醒（快照 diff 判定新回执，免疫条目块内插入；模板经 bash -c 执行，回执行由环境变量 `$MALP_LINE` 提供 / tmux `malp-sup-*` 探测 / 纯日志降级） |
+| `agent-collab/scripts/watch.sh start [--notify-cmd 模板] / stop` | 监督侧后台监控 + 反向唤醒（快照 diff 判定新回执，免疫条目块内插入；唤醒链两态：显式 `--notify-cmd` 模板——经 bash -c 执行，回执行由环境变量 `$MALP_LINE` 提供 > 纯日志降级；tmux 探测信道已随 tmux 信道整体移除而删除） |
 | `agent-collab/scripts/worktree.sh create/enter/remove 7-slug [--force]` | 隔离工作区（软链五件套 + 主树主权 + 未合并保护） |
 
 ## 注意事项
 
-- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起走 L1 herdr（server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词）→ L2 tmux → L3 手动清单；`--cmd-template` 仅作用于 L2/L3，且显式传入时全局统一模板（与 per-agent CLI 差异化互斥——不指定则按各 agent 的 CLI 缺省预置 claude/codex/gemini 非交互启动命令），各 CLI 版本差异可能需自行调整；permissions.sh 两侧行为不对称（claude 命令级白名单 vs codex 项目级策略——Codex `untrusted`/known-safe allowlist 已于 0.149 退役，codex 侧仅 trusted 项目生效且首次打开需信任；worktree.sh / install.sh 不入白名单——低频/一次性命令弹一次确认不构成编排断点）；herdr 非 L1 时 agent 由 tmux 会话承载，无 herdr 的 agent_status 观测面；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）；注入段与上岗词是 init 时的快照拷贝，MALP skill 升级（如主从集成条款）后已铺设项目不会自动获得新条款——需手动同步 AGENTS.md 中的 MALP 注入段并重新下发各角色上岗词，重跑 init 不会覆盖已铺设资产（直接删 agent-collab/ 重铺会丢失进行中条目，慎用）；「依据:」字段是条目任务书的自由文本行（lint 不校验其内容，授权核对是 agent 纪律——模式一下监督复验时须核对条目「依据」与宿主守卫范围一致）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
+- **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起两跳降级链（herdr：server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词 → 手动清单，tmux 信道已移除）；`--cmd-template` 仅作用于手动清单，且显式传入时全局统一模板（与 per-agent CLI 差异化互斥——不指定则按各 agent 的 CLI 缺省预置 claude/codex/gemini 非交互启动命令），各 CLI 版本差异可能需自行调整；permissions.sh 两侧行为不对称（claude 命令级白名单 vs codex 项目级策略——Codex `untrusted`/known-safe allowlist 已于 0.149 退役，codex 侧仅 trusted 项目生效且首次打开需信任，缺省 `approval_policy = "never"` = 沙箱外命令不再询问——无人值守必需、安全边界由沙箱 workspace-write 承担，交互使用 `--codex-policy on-request` 回退；worktree.sh 已入白名单——R8 并行取任务高频依赖，弹确认即卡死；install.sh 仍不入集——operator 交互场景）；herdr 不可用时落手动清单（operator 逐 agent 复制命令自启，无 agent_status 观测面）；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）；注入段与上岗词是 init 时的快照拷贝，MALP skill 升级（如主从集成条款）后已铺设项目不会自动获得新条款——需手动同步 AGENTS.md 中的 MALP 注入段并重新下发各角色上岗词，重跑 init 不会覆盖已铺设资产（直接删 agent-collab/ 重铺会丢失进行中条目，慎用）；「依据:」字段是条目任务书的自由文本行（lint 不校验其内容，授权核对是 agent 纪律——模式一下监督复验时须核对条目「依据」与宿主守卫范围一致）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
 - 任务条目状态机与全套图示见设计文档（变更提案 design.md：架构图/流程图/时序图/状态机）
