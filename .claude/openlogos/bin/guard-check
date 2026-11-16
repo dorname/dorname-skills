@@ -4,8 +4,20 @@
 # but no active change proposal (logos/.openlogos-guard) exists.
 #
 # Input:  JSON on stdin  { "tool_name": "Edit"|"Write"|"Bash", "tool_input": { ... } }
-# Output: JSON on stdout { "reason": "..." }  (only when blocking)
+# Output: JSON on stdout { "reason": "..." } + human-readable message on stderr
+#         (Claude Code shows stderr on exit 2) — only when blocking
 # Exit:   0 = allow,  2 = block
+#
+# fix-guard-check-scope（拦截范围修复）：
+#   - Edit/Write 项目外路径（relpath ../ 开头，如 /tmp、/root、HOME 他处）放行——
+#     变更管理只管辖项目内资产
+#   - Bash 写操作按命令语义解析写入目标（rm/mkdir/touch/chmod/chown/tee=全部非 flag
+#     参数；cp/mv/ln=最后参数；>/>>/sed -i=目标 token），全部目标在项目外 → 放行；
+#     任一目标项目内且非白名单 → 拦；提取不到目标 → 保守拦
+#   - 复合命令（&&/||/;/|/换行）拆分后逐子命令判定——SAFE 前缀不再整条豁免
+#     （修 `cd x && rm y` 漏洞）；含重定向/tee 的子命令不走 SAFE 快速通道
+#   - 解释器 heredoc（python3/node/bash 等 <<）与 -c/-e 同级信任
+#   - block 消息走 stderr（修「No stderr output」不透明）
 
 set -euo pipefail
 
@@ -25,8 +37,10 @@ json_get() {
 }
 
 block() {
-  # Emit JSON reason and exit 2 to block the tool call
+  # Emit JSON reason on stdout (protocol) + human-readable message on stderr
+  # (Claude Code displays stderr content for exit-2 hook decisions)
   local msg="$1"
+  printf '%b' "$msg" >&2
   printf '{"reason":"%s"}' "$msg"
   exit 2
 }
@@ -110,15 +124,14 @@ WHITELIST_PREFIXES=(
   ".openlogos"
 )
 
-is_whitelisted_path() {
-  local path="$1"
-
-  # Use Python/Node to normalize both paths.
-  # Key challenge: on macOS /var is a symlink to /private/var.
-  # spawnSync passes cwd=/var/... but bash pwd returns /private/var/...
-  # We normalize by resolving the cwd symlink, then applying the same
-  # symlink substitution to the input path before computing relpath.
-  local rel_path=""
+# rel_to_project <path> — 项目内相对路径（../ 开头 = 项目外）。
+# Use Python/Node to normalize both paths.
+# Key challenge: on macOS /var is a symlink to /private/var.
+# spawnSync passes cwd=/var/... but bash pwd returns /private/var/...
+# We normalize by resolving the cwd symlink, then applying the same
+# symlink substitution to the input path before computing relpath.
+rel_to_project() {
+  local path="$1" rel_path=""
   if command -v python3 &>/dev/null; then
     rel_path="$(python3 - "$path" <<'PYEOF' 2>/dev/null
 import sys, os
@@ -185,9 +198,21 @@ process.stdout.write(rel);
     cwd_s="${cwd_s#/}"
     rel_path="${norm#"$cwd_s/"}"
   fi
+  printf '%s' "$rel_path"
+}
 
+# 项目外路径（/tmp、/root、HOME 其他目录等）不属变更管理管辖 → 放行
+is_outside_project() {
+  local rel
+  rel="$(rel_to_project "$1")"
+  [[ "$rel" == ../* ]]
+}
+
+is_whitelisted_path() {
+  local rel
+  rel="$(rel_to_project "$1")"
   for prefix in "${WHITELIST_PREFIXES[@]}"; do
-    if [[ "$rel_path" == "$prefix"* ]]; then
+    if [[ "$rel" == "$prefix"* ]]; then
       return 0
     fi
   done
@@ -195,6 +220,7 @@ process.stdout.write(rel);
 }
 
 # Whitelist: Bash command patterns that are always safe (read-only or openlogos CLI)
+# 注意：含重定向（>/>>）或管道到 tee 的子命令不走此快速通道（fix-guard-check-scope）
 BASH_SAFE_PATTERNS=(
   "^openlogos "
   "^openlogos$"
@@ -252,7 +278,7 @@ BASH_SAFE_PATTERNS=(
   "^gh "
 )
 
-# Bash write patterns that require a guard
+# Bash write patterns that require a guard（ln 显式入列：创建链接即写操作）
 BASH_WRITE_PATTERNS=(
   "sed -i"
   " > "
@@ -266,6 +292,7 @@ BASH_WRITE_PATTERNS=(
   "^touch "
   "^chmod "
   "^chown "
+  "^ln "
   "^npm install"
   "^npm uninstall"
   "^npm ci"
@@ -291,6 +318,9 @@ case "$TOOL_NAME" in
     if [ -z "$FILE_PATH" ]; then
       exit 0  # Can't determine path — allow (fail open)
     fi
+    if is_outside_project "$FILE_PATH"; then
+      exit 0  # 项目外路径不在变更管理管辖范围（fix-guard-check-scope）
+    fi
     if is_whitelisted_path "$FILE_PATH"; then
       exit 0
     fi
@@ -306,37 +336,191 @@ case "$TOOL_NAME" in
     # Trim leading whitespace
     COMMAND_TRIMMED="${COMMAND#"${COMMAND%%[![:space:]]*}"}"
 
-    # Check safe patterns first
-    for pattern in "${BASH_SAFE_PATTERNS[@]}"; do
-      if echo "$COMMAND_TRIMMED" | grep -qE "$pattern" 2>/dev/null; then
+    # 判定器（python3）：复合命令拆分 + SAFE/WRITE 匹配 + 写目标提取 + 项目外/白名单豁免。
+    # 输出 ALLOW / BLOCK_NO_TARGET / BLOCK:<目标>；python3 崩溃按保守拦处理。
+    DECISION="$(MALP_CMD="$COMMAND_TRIMMED" \
+      MALP_SAFE="$(printf '%s\n' "${BASH_SAFE_PATTERNS[@]}")" \
+      MALP_WRITE="$(printf '%s\n' "${BASH_WRITE_PATTERNS[@]}")" \
+      MALP_WL="$(printf '%s\n' "${WHITELIST_PREFIXES[@]}")" \
+      python3 - <<'PYEOF'
+import os, re, sys
+
+cmd = os.environ["MALP_CMD"]
+safe_pats = [p for p in os.environ["MALP_SAFE"].split("\n") if p]
+write_pats = [p for p in os.environ["MALP_WRITE"].split("\n") if p]
+wl = [p for p in os.environ["MALP_WL"].split("\n") if p]
+
+cwd = os.getcwd()
+real_cwd = os.path.realpath(cwd)
+
+def rel_of(path):
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    try:
+        return os.path.relpath(path, real_cwd)
+    except ValueError:
+        return path
+
+def allowed(path):
+    # 项目外（../）放行 + 白名单前缀豁免（fix-guard-check-scope：变更管理只管项目内）
+    r = rel_of(path)
+    return r.startswith("..") or any(r == p or r.startswith(p) for p in wl)
+
+def strip_heredocs(s):
+    # 剥 heredoc 体（<<[-]?['"]?TAG ... TAG 行）——体内容不参与模式匹配（防误伤）
+    lines = s.split("\n")
+    out, i, n = [], 0, len(lines)
+    while i < n:
+        m = re.search(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1", lines[i])
+        if m:
+            tag = m.group(2)
+            # 保留 <<TAG 之后同行内容（如 `cat <<EOF > src/x` 的重定向目标）
+            out.append(lines[i][:m.start()] + "<< HEREDOC " + lines[i][m.end():])
+            i += 1
+            while i < n and lines[i].strip() != tag:
+                i += 1
+            i += 1  # skip terminator line
+        else:
+            out.append(lines[i])
+            i += 1
+    return "\n".join(out)
+
+def strip_quotes(s):
+    # 引号内容置空（保留操作符结构；防止引号内的 > / rm 等字样误匹配）
+    return re.sub(r'"[^"]*"|\'[^\']*\'', '""', s)
+
+def split_sub(s):
+    # 引号外 && || ; | 换行 拆分为子命令
+    subs, buf, q = [], [], None
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if q:
+            buf.append(c)
+            if c == q:
+                q = None
+            i += 1
+            continue
+        if c in "\"'":
+            q = c
+            buf.append(c)
+            i += 1
+            continue
+        if c == "\\" and i + 1 < n:
+            buf.append(c)
+            buf.append(s[i + 1])
+            i += 2
+            continue
+        two = s[i:i + 2]
+        if two in ("&&", "||") or c in ";|\n":
+            if "".join(buf).strip():
+                subs.append("".join(buf))
+            buf = []
+            i += 2 if two in ("&&", "||") else 1
+            continue
+        buf.append(c)
+        i += 1
+    if "".join(buf).strip():
+        subs.append("".join(buf))
+    return subs
+
+INTERP = {"python3", "python", "node", "bash", "sh", "zsh", "awk", "perl"}
+REDIR = re.compile(r"(?:^|\s)>{1,2}\s*\S")   # 重定向快速检测（含 >>）
+TEE = re.compile(r"(?:^|\|\s*)tee\b")
+
+def is_safe(sub):
+    t = strip_quotes(sub).strip()
+    if REDIR.search(t) or TEE.search(t):
+        pass  # 含写入语义的子命令不走 SAFE 快速通道（fix-guard-check-scope）
+    elif any(re.match(p, t) for p in safe_pats):
+        return True
+    words = t.split()
+    if words and os.path.basename(words[0]) in INTERP and re.search(r"<<-?\s*['\"]?\w+", sub):
+        return True  # 解释器 heredoc：与 python3 -c 同级信任（信任级一致化）
+    return False
+
+def hits_write(sub):
+    t = strip_quotes(sub).strip()
+    return any(re.search(p, t) for p in write_pats)
+
+TOK_ALL = {"rm", "mkdir", "touch", "chmod", "chown", "tee", "rmdir"}   # 全部非 flag 参数为目标
+TOK_LAST = {"cp", "mv", "ln"}                                           # 最后参数为目标
+
+def extract_targets(sub):
+    t = strip_quotes(sub).strip()
+    toks = [a or b for a, b in re.findall(r">>\s*([^\s;|&]+)|>(?!>)\s*([^\s;|&]+)", t)]
+    words, buf, q = [], [], None
+    for ch in t:
+        if q:
+            if ch == q:
+                q = None
+            else:
+                buf.append(ch)
+            continue
+        if ch in "\"'":
+            q = ch
+            continue
+        if ch in " \t><|;&":
+            if buf:
+                words.append("".join(buf))
+                buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        words.append("".join(buf))
+    if not words:
+        return toks
+    base = os.path.basename(words[0])
+    args = [w for w in words[1:] if not w.startswith("-")]
+    if base in TOK_ALL:
+        toks += args
+    elif base in TOK_LAST:
+        if args:
+            toks.append(args[-1])
+    elif base == "sed":
+        rest = words[1:]
+        if any(w == "-i" or w.startswith("-i") for w in rest):
+            nf = [w for w in rest if not w.startswith("-")]
+            if len(nf) > 1:
+                toks += nf[1:]   # 跳过首个非 flag 参数（s/expr 表达式）
+    return toks
+
+body = strip_heredocs(cmd)
+write_subs = [s for s in split_sub(body) if hits_write(s) and not is_safe(s)]
+
+if not write_subs:
+    print("ALLOW")
+    sys.exit(0)
+
+targets = []
+for s in write_subs:
+    targets += extract_targets(s)
+if not targets:
+    print("BLOCK_NO_TARGET")
+    sys.exit(0)
+for t in targets:
+    if not allowed(t):
+        print("BLOCK:" + t)
+        sys.exit(0)
+print("ALLOW")
+PYEOF
+    )" || DECISION="BLOCK_NO_TARGET"
+
+    case "$DECISION" in
+      ALLOW)
         exit 0
-      fi
-    done
-
-    # Check write patterns
-    NEEDS_BLOCK=0
-    for pattern in "${BASH_WRITE_PATTERNS[@]}"; do
-      if echo "$COMMAND_TRIMMED" | grep -qE "$pattern" 2>/dev/null; then
-        NEEDS_BLOCK=1
-        break
-      fi
-    done
-
-    if [ "$NEEDS_BLOCK" -eq 1 ]; then
-      # Check if the write target is whitelisted
-      # Extract potential file path from common patterns
-      WRITE_TARGET=""
-      if echo "$COMMAND_TRIMMED" | grep -qE " > |>> " 2>/dev/null; then
-        WRITE_TARGET="$(echo "$COMMAND_TRIMMED" | sed -E 's/.*[>]{1,2} *([^ ]+).*/\1/' 2>/dev/null || echo "")"
-      fi
-      if [ -n "$WRITE_TARGET" ] && is_whitelisted_path "$WRITE_TARGET"; then
-        exit 0
-      fi
-      block "⛔ 变更管理拦截：项目处于 launched 生命周期，但没有活跃的变更提案。\\n\\n检测到写入操作：$(echo "$COMMAND_TRIMMED" | head -c 120)\\n\\n请先运行 \`openlogos change <slug>\` 创建变更提案后再执行此命令。"
-    fi
-
-    # Default: allow (unknown commands pass through)
-    exit 0
+        ;;
+      BLOCK_NO_TARGET)
+        block "⛔ 变更管理拦截：项目处于 launched 生命周期，但没有活跃的变更提案。\\n\\n检测到写入操作但无法解析目标路径（保守拦截）：$(echo "$COMMAND_TRIMMED" | head -c 120)\\n\\n请先运行 \`openlogos change <slug>\` 创建变更提案后再执行此命令。"
+        ;;
+      BLOCK:*)
+        block "⛔ 变更管理拦截：项目处于 launched 生命周期，但没有活跃的变更提案。\\n\\n检测到对项目内非白名单目标的写入：${DECISION#BLOCK:}\\n命令：$(echo "$COMMAND_TRIMMED" | head -c 120)\\n\\n请先运行 \`openlogos change <slug>\` 创建变更提案后再执行此命令。"
+        ;;
+      *)
+        block "⛔ 变更管理拦截：判定器异常输出（保守拦截）：$DECISION"
+        ;;
+    esac
     ;;
 
   *)
