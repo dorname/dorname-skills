@@ -21,5 +21,21 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(bash agent-collab/scripts/team.sh*)",
+      "Bash(bash */agent-collab/scripts/team.sh*)",
+      "Bash(python3 agent-collab/scripts/lint.py*)",
+      "Bash(python3 */agent-collab/scripts/lint.py*)",
+      "Bash(bash agent-collab/scripts/watch.sh*)",
+      "Bash(bash */agent-collab/scripts/watch.sh*)",
+      "Bash(bash agent-collab/scripts/ask.sh*)",
+      "Bash(bash */agent-collab/scripts/ask.sh*)",
+      "Bash(bash agent-collab/scripts/worktree.sh*)",
+      "Bash(bash */agent-collab/scripts/worktree.sh*)",
+      "Bash(python3 agent-collab/scripts/worktree.sh*)",
+      "Bash(python3 */agent-collab/scripts/worktree.sh*)"
+    ]
   }
 }

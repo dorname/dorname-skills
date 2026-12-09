@@ -1,0 +1,5 @@
+# MALP 运行态账本不进版本库（反向规则：先忽略整个目录，再豁免归档、脚本与模板）
+agent-collab/*
+!agent-collab/ARCHIVE.md
+!agent-collab/scripts/
+!agent-collab/templates/

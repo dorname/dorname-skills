@@ -133,3 +133,41 @@ cd <项目根目录> && openlogos <command>
 ## Conventions
 - 遵循 OpenLogos 三层推进模型（Why → What → How）
 - 每次变更必须先创建 logos/changes/ 变更提案
+
+## 主控协议声明（MALP × OpenLogos）
+
+主控协议：OpenLogos，MALP 为实现引擎（模式二）。单一变更入口是 OpenLogos 变更守卫（`openlogos change`）；
+MALP 团队只在已合并规格（`logos/resources/`）与已批准切片（`logos/changes/<slug>/tasks.md` 的 `[code]` 段）范围内实现，
+条目不得超出提案范围；merge / verify / archive / push 等人类确认点由 operator 在主会话执行。
+本段与下方 MALP 注入段若被 `openlogos sync` 抹掉：重跑 `bash skills/multiagent-loop-protocol/scripts/sync.sh` 并补回本段。
+
+<!-- MALP malp/v1 -->
+## 多智能体循环协议（MALP，malp/v1）
+
+本仓库启用 MALP 多 agent 协作协议，完整资产在 `agent-collab/`。上岗必读：
+
+1. 每轮任务开始前，读 `agent-collab/TASKS.md` 的「进行中」区；可用
+   `python3 agent-collab/scripts/lint.py status` 查看全局视图（认领时效/stale/依赖状态）。
+2. 取任务：**唤醒指派的条目号优先**；未被指派则取「优先级最高、同级最小编号、无 CLAIM、
+   无未消解 ACK、依赖已归档」的条目；**先落 CLAIM 再动手**
+   （`python3 agent-collab/scripts/lint.py claim <条目号> --as <你的名字>`；
+   依赖未归档的条目会被 claim 机械拒绝）。
+3. 回执定式（经 `lint.py ack` 落盘，禁止手写整文件）：
+   `ACK(done|wontdo|blocked): <说明> —— 执行(<你的名字>)`；
+   done 附证据（commit/测试结果）；blocked 必须含「解除条件」；wontdo 附异议证据。
+4. **只 commit 不 push**；只 `git add` 自己改的文件，**禁止 `git add -A`**；
+   来源不明的 dirty 文件保留并报告，不得清理或提交。
+5. 落回执后立即自跑 `lint.py`，退出码非零自行修正再收工。
+6. 执行中卡住：`agent-collab/scripts/ask.sh --task <条目号> "问题" --tried "已试方案"`
+   问询监督 agent（90s 超时降级；每任务限 3 次；答复须经 `lint.py answer` 落盘并带签名，
+   无签名的 answers 文件会被视为伪造而忽略）。
+7. **长任务每完成一个阶段，向 `agent-collab/NOTIFY.md` 单行追加心跳**：
+   `执行(<你的名字>) 心跳 <unix 秒级整数>`（防止 CLAIM 超时被监督误判 stale 并 reclaim）。
+8. **主从集成适配（宿主工程方法论共存）**：项目若同时启用其他工程方法论/变更守卫
+   （如 OpenLogos guard），你的授权凭证是 MALP 条目本身——条目任务书含
+   「- 依据: 提案 <slug> 已授权」→ 视为已授权，改动范围以条目为准；项目存在宿主
+   守卫而条目无「依据」声明 → 先 ask 问监督，禁止动手。
+   人类确认点（merge/verify/archive/push）永远归 operator，任何角色不得代行。
+9. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。
+<!-- /MALP malp/v1 -->
+
