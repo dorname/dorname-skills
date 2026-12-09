@@ -560,6 +560,61 @@ def case_UT_S02_16(tmp):
     assert creating_calls(load_log(tmp)) == [], "预期桩日志无创建类调用"
 
 
+def case_UT_S02_19(tmp):
+    """owned 模式启动与 stop：状态文件 schema 逐字段与关闭目标（现状回归）。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    log = load_log(tmp)
+    creates = calls_of(log, "workspace", "create")
+    assert len(creates) == 1, f"①预期 workspace create 恰 1 次，实得 {len(creates)} 次"
+    assert creates[0][creates[0].index("--label") + 1] == "malp-proj", \
+        f"①预期 workspace create 含 --label malp-proj，实得 {creates[0]}"
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    assert state["mode"] == "owned", f"①预期状态文件 mode 为 owned，实得 {state.get('mode')!r}"
+    assert state["workspace_id"] == "w1", \
+        f"①预期 workspace_id 等于创建返回值 w1，实得 {state.get('workspace_id')!r}"
+    assert "anchor_pane" not in state or state["anchor_pane"] == "", \
+        f"①预期 anchor_pane 缺省或为空，实得 {state.get('anchor_pane')!r}"
+    assert len(state["agents"]) == 2, f"①预期 agents 含 2 项，实得 {len(state.get('agents', []))}"
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"②预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    closes = calls_of(load_log(tmp), "workspace", "close")
+    assert len(closes) == 1 and closes[0][3] == "w1", \
+        f"②预期 workspace close 恰 1 次且目标为该 workspace_id w1，实得 {closes}"
+    assert not _state_file(proj).exists(), "②预期状态文件已删除"
+
+
+def case_UT_S02_21(tmp):
+    """无状态文件时 stop 回退按 label 查找（现状回归）。"""
+    proj, env = setup(tmp, cfg={"server": "running",
+                                "workspaces": [{"workspace_id": "w9", "label": "malp-proj"}]})
+    r = run_team(proj, env, ["stop"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    closes = calls_of(load_log(tmp), "workspace", "close")
+    assert len(closes) == 1 and closes[0][3] == "w9", \
+        f"①预期 workspace close w9 恰 1 次，实得 {closes}"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={"server": "running", "workspaces": []})
+        r2 = run_team(proj2, env2, ["stop"])
+        assert r2.returncode == 0, f"②预期 exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+        assert calls_of(load_log(t2), "workspace", "close") == [], "②预期无 workspace close"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+
+
+def case_UT_S02_23(tmp):
+    """owned 模式失败回滚：按状态文件记录关闭本次工作区并删除状态文件（现状回归）。"""
+    proj, env = setup(tmp, cfg={"server": "running", "fail": {"agent prompt": 2}})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    closes = calls_of(load_log(tmp), "workspace", "close")
+    assert len(closes) == 1 and closes[0][3] == "w1", \
+        f"预期 workspace close 恰 1 次且目标为本次创建的工作区 w1，实得 {closes}"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
@@ -570,6 +625,9 @@ CASES = [
     ("UT-S02-14", case_UT_S02_14),
     ("UT-S02-15", case_UT_S02_15),
     ("UT-S02-16", case_UT_S02_16),
+    ("UT-S02-19", case_UT_S02_19),
+    ("UT-S02-21", case_UT_S02_21),
+    ("UT-S02-23", case_UT_S02_23),
 ]
 
 

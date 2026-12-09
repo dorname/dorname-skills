@@ -155,8 +155,72 @@ usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍�
 # —— herdr：专用 workspace 隔离 + agent start + prompt 注入。单步失败清理 workspace 后返回 1 由调用方降级。
 json_get() { python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2" <<<"$1"; }
 
+# 运行态状态文件（add-team-model-attach-restart，提案第 4 节）：start 在 owned 模式创建工作区后
+# 立即写入初始状态，此后每创建一个 tab / pane、每注册一个 agent 都即时更新——保证任一时刻失败
+# 回滚都能按记录清理，文件始终是合法 JSON；stop 成功后删除。attached 模式的锚点与 pane / tab
+# 记录由后续条目实现。schema：malp / mode / project / workspace_id / anchor_pane（owned 为空）/
+# panes / tabs / agents[{name, role, cli, model, pane}] / started_at。
+STATE_FILE="$COLLAB/.team-state.json"
+
+state_init() {  # $1=workspace_id → owned 初始状态（创建工作区后立即写入）
+  STATE_FILE="$STATE_FILE" WS_ID="$1" PROJECT="${DIR##*/}" python3 -c '
+import json, os
+from datetime import datetime, timezone
+d = {"malp": "malp/v1", "mode": "owned", "project": os.environ["PROJECT"],
+     "workspace_id": os.environ["WS_ID"], "anchor_pane": "",
+     "panes": [], "tabs": [], "agents": [],
+     "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+with open(os.environ["STATE_FILE"], "w", encoding="utf-8") as f:
+    json.dump(d, f, ensure_ascii=False)
+' || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
+}
+
+state_update() {  # $1=op: pane <id> | tab <tab_id> <root_pane> | agent <name> <role> <cli> <pane>
+  STATE_FILE="$STATE_FILE" python3 -c '
+import json, os, sys
+p = os.environ["STATE_FILE"]
+with open(p, encoding="utf-8") as f:
+    d = json.load(f)
+a = sys.argv[1:]
+if a[0] == "pane":
+    d["panes"].append(a[1])
+elif a[0] == "tab":
+    d["tabs"].append(a[1])
+    d["panes"].append(a[2])
+elif a[0] == "agent":
+    # model：模型透传未接通（后续条目实现），实际生效模型为空 → 恒 null；接通后改为写实际值
+    d["agents"].append({"name": a[1], "role": a[2], "cli": a[3], "model": None, "pane": a[4]})
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(d, f, ensure_ascii=False)
+' "$@" || { echo "[team] 状态文件更新失败" >&2; _herdr_fail; return 1; }
+}
+
+_state_owned_ws() {  # → 输出状态文件记录的工作区 id（mode 为 owned 时），否则空
+  STATE_FILE="$STATE_FILE" python3 -c '
+import json, os
+try:
+    with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+        d = json.load(f)
+    if d.get("mode") == "owned":
+        print(d.get("workspace_id") or "")
+    else:
+        print("")
+except Exception:
+    print("")
+'
+}
+
 _herdr_fail() {
-  [ -n "${ws_id:-}" ] && herdr workspace close "$ws_id" >/dev/null 2>&1
+  # 失败回滚（add-team-model-attach-restart，提案第 5 节）：状态文件已写入 → 按记录关闭本次
+  # 创建的工作区（owned 模式）后删除状态文件；尚未写入时不做清理（与既有 ws_id 兜底一致）
+  local rid=""
+  if [ -f "$STATE_FILE" ]; then
+    rid="$(_state_owned_ws)"
+    [ -n "$rid" ] && herdr workspace close "$rid" >/dev/null 2>&1
+    rm -f "$STATE_FILE"
+  elif [ -n "${ws_id:-}" ]; then
+    herdr workspace close "$ws_id" >/dev/null 2>&1
+  fi
   echo "[team] herdr 拉起失败，降级下一信道" >&2
   return 1
 }
@@ -183,12 +247,13 @@ print("yes" if a.get("interactive_ready") and a.get("agent_status") == "idle" el
   return 1
 }
 
-start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选；空则复用已注册 agent)  $4=该 agent 的 cli
+start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选；空则复用已注册 agent)  $4=该 agent 的 cli  $5=role（状态文件记录用）
   local name="$1" prompt="$2" cli="$4"
   herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 >/dev/null 2>&1 || true   # 慢启动/trust 屏报 not_ready，agent 可能已注册，由 wait 兜底
   wait_herdr_ready "$name" || { _herdr_fail; return 1; }
   herdr agent prompt "$name" "$prompt" >/dev/null 2>&1 \
     || { echo "[team] herdr prompt 注入失败（$name）" >&2; _herdr_fail; return 1; }
+  state_update agent "$name" "${5:-}" "$cli" "${3:-}"   # 注册成功，即时更新状态文件（提案第 4 节）
   echo "[team] $name（$cli）就绪并已注入上岗词。"
 }
 
@@ -211,15 +276,20 @@ build_cmd() {  # $1=cli  $2=prompt 原文
 
 # 执行 agent 的承载 pane：tab 布局新建标签页；split 布局在 root 窗口纵向分屏（同屏共视）
 exec_pane() {  # $1=workspace_id  $2=承载 pane（tab 布局传 root_pane）  $3=执行编号 → 输出新 pane_id
-  local pane_json
+  local pane_json tid
   if [ "$LAYOUT" = split ]; then
     pane_json=$(herdr pane split "$2" --direction down --ratio 0.5 --cwd "$DIR" 2>/dev/null) \
       || { echo "[team] herdr pane split 失败（执行 #$3）" >&2; _herdr_fail; return 1; }
-    json_get "$pane_json" 'd["result"]["pane"]["pane_id"]' || { _herdr_fail; return 1; }
+    pane_id=$(json_get "$pane_json" 'd["result"]["pane"]["pane_id"]') || { _herdr_fail; return 1; }
+    state_update pane "$pane_id"   # 即时更新状态文件（提案第 4 节）
+    printf '%s' "$pane_id"
   else
     pane_json=$(herdr tab create --workspace "$1" --cwd "$DIR" --label "malp-exec-$3" 2>/dev/null) \
       || { echo "[team] herdr tab 创建失败（执行 #$3）" >&2; _herdr_fail; return 1; }
-    json_get "$pane_json" 'd["result"]["root_pane"]["pane_id"]' || { _herdr_fail; return 1; }
+    tid=$(json_get "$pane_json" 'd["result"]["tab"]["tab_id"]') || { _herdr_fail; return 1; }
+    pane_id=$(json_get "$pane_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
+    state_update tab "$tid" "$pane_id"   # tab 布局：tabs 记 tab id、panes 记承载 root pane
+    printf '%s' "$pane_id"
   fi
 }
 
@@ -228,15 +298,16 @@ launch_herdr() {
   preflight_check "$SEG" "$EXEC_N" || return 1   # 撞名检查：先于工作区创建与任何 pane / tab 创建
   ws_json=$(herdr workspace create --label "malp-${DIR##*/}" --cwd "$DIR" --no-focus 2>/dev/null) || { echo "[team] herdr workspace 创建失败" >&2; return 1; }
   ws_id=$(json_get "$ws_json" 'd["result"]["workspace"]["workspace_id"]') || { _herdr_fail; return 1; }
+  state_init "$ws_id" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
   echo "[team] herdr 工作区已建：$ws_id（label malp-${DIR##*/}，布局 $LAYOUT，隔离于现有工作区）"
-  start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" || return 1
+  start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" || return 1
   i=1
   carry="$root_pane"   # split 布局链式分屏：每个执行 pane 从上一个 pane 下分（高度均匀）；tab 布局不用
   while [ "$i" -le "$EXEC_N" ]; do
     pane_id=$(exec_pane "$ws_id" "$carry" "$i") || return 1
     carry="$pane_id"
-    start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" || return 1
+    start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" || return 1
     i=$((i + 1))
   done
   echo "[team] 团队就绪（herdr 工作区 $ws_id）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
@@ -351,8 +422,23 @@ case "${1:-}" in
     fi
     ;;
   stop)
+    # stop 路由（add-team-model-attach-restart，提案第 5 节）：状态文件存在且 mode 为 owned →
+    # 只关闭其记录的工作区，不关闭其他工作区；记录的 id 已不存在 → 跳过提示、不中断；
+    # 状态文件不存在 → 回退既有行为（按 label malp-<项目名> 查找并关闭）。
+    # 两种情况都照旧执行 watch.sh stop 并清理状态文件。attached 模式 stop 由后续条目实现。
     if command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
-      WS_ID=$(herdr workspace list 2>/dev/null | python3 -c '
+      if [ -f "$STATE_FILE" ]; then
+        WS_ID="$(_state_owned_ws)"
+        if [ -n "${WS_ID:-}" ]; then
+          if herdr workspace close "$WS_ID" >/dev/null 2>&1; then
+            echo "[team] herdr 工作区 $WS_ID 已关闭。"
+          else
+            echo "[team] herdr 工作区 $WS_ID 已不存在，跳过。"
+          fi
+          rm -f "$STATE_FILE"
+        fi   # mode 非 owned：本条目不处理（attached stop 由后续条目实现），状态文件保留
+      else
+        WS_ID=$(herdr workspace list 2>/dev/null | python3 -c '
 import json,sys
 try:
     d=json.load(sys.stdin)
@@ -361,8 +447,9 @@ try:
             print(w["workspace_id"]); break
 except Exception:
     pass' "${DIR##*/}") || WS_ID=""
-      if [ -n "${WS_ID:-}" ]; then
-        herdr workspace close "$WS_ID" >/dev/null 2>&1 && echo "[team] herdr 工作区 $WS_ID 已关闭。"
+        if [ -n "${WS_ID:-}" ]; then
+          herdr workspace close "$WS_ID" >/dev/null 2>&1 && echo "[team] herdr 工作区 $WS_ID 已关闭。"
+        fi
       fi
     fi
     bash "$COLLAB/scripts/watch.sh" stop >/dev/null 2>&1 || true
