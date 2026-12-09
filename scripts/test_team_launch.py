@@ -371,6 +371,9 @@ def workspace_labels(log):
 # herdr agent 名命名规则（提案第 6 节）
 HERDR_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
+# 附着环境（测试规格「零」节）：HERDR_ENV=1、HERDR_WORKSPACE_ID=wR、HERDR_PANE_ID=wR:p1
+ATTACH_ENV = {"HERDR_ENV": "1", "HERDR_WORKSPACE_ID": "wR", "HERDR_PANE_ID": "wR:p1"}
+
 
 # ———————— 用例（每条用例一个函数、对应一个用例 ID） ————————
 
@@ -766,14 +769,14 @@ def case_UT_S02_05(tmp):
         f"①预期架构师命令含 claude --model 'glm-5.4[1M]' ，实得 {r.stdout!r}"
     assert "--model 'it'\\''s'" in r.stdout, \
         f"①预期执行命令含 --model 'it'\\''s'（POSIX 单引号转义），实得 {r.stdout!r}"
-    assert calls_of(load_log(tmp), "status", "server") == [], "①预期无桩调用"
+    assert load_log(tmp) == [], "①预期整份桩日志为空（两次均无桩调用）"
     t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
     try:
         proj2, env2 = setup(t2, cfg={})
         r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "manual", "--exec", "1"])
         assert r2.returncode == 0, f"②预期 exit 0，实得 {r2.returncode}"
         assert "--model" not in r2.stdout, "②预期输出不含 --model（现状回归）"
-        assert calls_of(load_log(t2), "status", "server") == [], "②预期无桩调用"
+        assert load_log(t2) == [], "②预期整份桩日志为空（两次均无桩调用）"
     finally:
         shutil.rmtree(t2, ignore_errors=True)
 
@@ -810,6 +813,145 @@ def case_UT_S02_06(tmp):
         shutil.rmtree(t3, ignore_errors=True)
 
 
+def case_UT_S02_08(tmp):
+    """附着加标签页布局：无 workspace create / pane split，tab create 带 --no-focus，状态记录 tabs。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2, "next_tab_no": 2},
+                      attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "tab", "--exec", "1"])
+    assert r.returncode == 0, f"预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    log = load_log(tmp)
+    assert calls_of(log, "workspace", "create") == [], "预期无 workspace create"
+    assert calls_of(log, "pane", "split") == [], "预期无 pane split"
+    tabs = calls_of(log, "tab", "create")
+    assert len(tabs) == 2, f"预期 tab create 恰 2 次，实得 {len(tabs)} 次"
+    for a in tabs:
+        assert a[a.index("--workspace") + 1] == "wR", f"预期 tab create 均含 --workspace wR，实得 {a}"
+        assert "--no-focus" in a, f"预期 tab create 均含 --no-focus，实得 {a}"
+    panes = [a[a.index("--pane") + 1] for a in agent_start_argv(log)]
+    assert panes == ["wR:p2", "wR:p3"], \
+        f"预期架构师与执行的 --pane 分别为两次返回的 root pane wR:p2、wR:p3，实得 {panes}"
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    assert state["mode"] == "attached", f"预期状态文件 mode 为 attached，实得 {state.get('mode')!r}"
+    assert state["anchor_pane"] == "wR:p1", \
+        f"预期状态文件 anchor_pane 为锚点 wR:p1，实得 {state.get('anchor_pane')!r}"
+    assert state["tabs"] == ["wR:t2", "wR:t3"], \
+        f"预期状态文件 tabs 依次为 wR:t2、wR:t3，实得 {state.get('tabs')!r}"
+
+
+def case_UT_S02_09(tmp):
+    """锚点解析顺序与拒绝回落：环境缺失 exit 2 并提示改用；显式 --pane 生效。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "split", "--exec", "1"])
+    assert r.returncode == 2, f"①预期 exit 2，实得 {r.returncode}"
+    assert "--pane" in r.stderr or "--workspace new" in r.stderr, \
+        f"①预期标准错误含 --pane 或 --workspace new 改用提示，实得 {r.stderr!r}"
+    assert creating_calls(load_log(tmp)) == [], "①预期桩日志无创建类调用"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={"server": "running"},
+                            attach={"HERDR_PANE_ID": "wR:p1"})   # 无 HERDR_ENV，不算附着环境
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--workspace", "current", "--layout", "split", "--exec", "1"])
+        assert r2.returncode == 2, f"②预期 exit 2，实得 {r2.returncode}"
+        assert "--pane" in r2.stderr or "--workspace new" in r2.stderr, \
+            f"②预期标准错误含改用提示，实得 {r2.stderr!r}"
+        assert creating_calls(load_log(t2)) == [], "②预期桩日志无创建类调用"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+    t3 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj3, env3 = setup(t3, cfg={"server": "running"})
+        r3 = run_team(proj3, env3, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--workspace", "current", "--pane", "wX:p9",
+                                    "--layout", "split", "--exec", "1"])
+        assert r3.returncode == 0, f"③预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+        splits = calls_of(load_log(t3), "pane", "split")
+        assert splits and splits[0][3] == "wX:p9", \
+            f"③预期第 1 次 pane split 的目标为显式锚点 wX:p9，实得 {splits}"
+    finally:
+        shutil.rmtree(t3, ignore_errors=True)
+
+
+def case_UT_S02_10(tmp):
+    """附着加标签页的工作区解析：pane get 先于 tab create；解析失败 exit 2 且无资源创建。"""
+    proj, env = setup(tmp, cfg={"server": "running", "pane_workspace": {"wQ:p3": "wQ"}},
+                      attach={"HERDR_ENV": "1", "HERDR_PANE_ID": "wQ:p3"})   # 无 HERDR_WORKSPACE_ID
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "tab", "--exec", "1"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    log = load_log(tmp)
+    pg = calls_of(log, "pane", "get")
+    tc = calls_of(log, "tab", "create")
+    assert pg, "①预期日志含 pane get 调用"
+    assert tc, "①预期日志含 tab create 调用"
+    assert pg[0][3] == "wQ:p3", f"①预期 pane get 的目标为锚点 wQ:p3，实得 {pg[0]}"
+    i_pg = next(i for i, a in enumerate(log) if a[1:3] == ["pane", "get"])
+    i_tc = next(i for i, a in enumerate(log) if a[1:3] == ["tab", "create"])
+    assert i_pg < i_tc, "①预期日志中 pane get 先于 tab create"
+    assert any(a[a.index("--workspace") + 1] == "wQ" for a in tc), \
+        "①预期 tab create --workspace wQ（解析出的工作区 id）"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={"server": "running", "pane_workspace": {"wQ:p3": "wQ"},
+                                     "fail": {"pane get": 1}},
+                            attach={"HERDR_ENV": "1", "HERDR_PANE_ID": "wQ:p3"})
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--workspace", "current", "--layout", "tab", "--exec", "1"])
+        assert r2.returncode == 2, f"②预期 exit 2，实得 {r2.returncode}"
+        log2 = load_log(t2)
+        assert calls_of(log2, "tab", "create") == [], "②预期无 tab create"
+        assert agent_start_argv(log2) == [], "②预期无 agent start"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+
+
+def case_UT_S02_22(tmp):
+    """attached 模式失败回滚：逆序关闭已创建 pane，不关锚点、不关工作区、删除状态文件。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2,
+                                "fail": {"agent start": 2}}, attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "split", "--exec", "2"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    log = load_log(tmp)
+    targets = [a[3] for a in calls_of(log, "pane", "close")]
+    assert set(targets) == {"wR:p2", "wR:p3"}, \
+        f"预期失败前已创建的 pane 均被 pane close（至少含 wR:p2），实得 {targets}"
+    assert calls_of(log, "workspace", "close") == [], "预期无 workspace close"
+    assert "wR:p1" not in targets, "预期无以锚点 wR:p1 为目标的关闭"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
+def case_ST_S02_02(tmp):
+    """场景：独立工作区启动后换模型附着重启（owned → stop → attached）。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    goal_path = proj / "agent-collab" / "GOAL.md"
+    r1 = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                              "--arch-model", "A1", "--exec", "1"])
+    assert r1.returncode == 0, f"①预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    tails1 = [t["tail"] for t in _agent_start_tails(load_log(tmp))]
+    assert tails1[0] == ("--", "--model", "A1"), \
+        f"①预期架构师 agent start 末尾为 -- --model A1，实得 {tails1[0]}"
+    after1 = goal_path.read_bytes()
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"②预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    assert calls_of(load_log(tmp), "workspace", "close"), "②预期 owned stop 关闭工作区"
+    r3 = run_team(proj, env, ["start", "--channel", "herdr", "--workspace", "current",
+                              "--layout", "split", "--arch-model", "A2",
+                              "--exec-model", "B", "--exec", "1"])
+    assert r3.returncode == 0, f"③预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+    assert "本仓库团队仍在运行" not in r3.stderr, "③预期无撞名报错"
+    tails = [tuple(a[-3:]) for a in agent_start_argv(load_log(tmp))]
+    assert tails[-2] == ("--", "--model", "A2"), \
+        f"③预期架构师末尾为 -- --model A2，实得 {tails[-2]}"
+    assert tails[-1] == ("--", "--model", "B"), \
+        f"③预期执行末尾为 -- --model B，实得 {tails[-1]}"
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    assert state["mode"] == "attached", f"③预期状态文件 mode 为 attached，实得 {state.get('mode')!r}"
+    assert goal_path.read_bytes() == after1, "③预期 GOAL.md 字节不变（--goal 复用）"
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
@@ -830,6 +972,11 @@ CASES = [
     ("UT-S02-03", case_UT_S02_03),
     ("UT-S02-05", case_UT_S02_05),
     ("UT-S02-06", case_UT_S02_06),
+    ("UT-S02-08", case_UT_S02_08),
+    ("UT-S02-09", case_UT_S02_09),
+    ("UT-S02-10", case_UT_S02_10),
+    ("UT-S02-22", case_UT_S02_22),
+    ("ST-S02-02", case_ST_S02_02),
 ]
 
 

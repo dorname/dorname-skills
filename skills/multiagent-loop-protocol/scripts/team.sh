@@ -55,7 +55,7 @@ goal_first_line() {
 }
 
 CLI="claude"; EXEC_N=1; GOAL=""; ARCH_CLI=""; EXEC_CLI=""; CHANNEL="auto"; LAYOUT="tab"
-MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE="new"; PANE=""; NAME_PREFIX=""; GOAL_EXPLICIT=0   # WS_MODE 缺省 new：未传时与显式 new 完全等价
+MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE="new"; PANE=""; NAME_PREFIX=""; GOAL_EXPLICIT=0; ANCHOR=""   # WS_MODE 缺省 new：未传时与显式 new 完全等价；ANCHOR 为附着锚点（current 模式解析）
 valid_cli() { case "$1" in claude|codex|gemini) return 0 ;; *) return 1 ;; esac; }
 # 模型取值校验（add-team-model-attach-restart）：非空、不含空白字符、不以 - 开头；不做模型名枚举
 valid_model() {
@@ -167,12 +167,12 @@ json_get() { python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.a
 # panes / tabs / agents[{name, role, cli, model, pane}] / started_at。
 STATE_FILE="$COLLAB/.team-state.json"
 
-state_init() {  # $1=workspace_id → owned 初始状态（创建工作区后立即写入）
-  STATE_FILE="$STATE_FILE" WS_ID="$1" PROJECT="${DIR##*/}" python3 -c '
+state_init() {  # $1=mode（owned|attached）  $2=workspace_id（attached split 布局为空串）  $3=anchor_pane（owned 空串）→ 初始状态
+  STATE_FILE="$STATE_FILE" MODE="$1" WS_ID="$2" ANCHOR_PANE="$3" PROJECT="${DIR##*/}" python3 -c '
 import json, os
 from datetime import datetime, timezone
-d = {"malp": "malp/v1", "mode": "owned", "project": os.environ["PROJECT"],
-     "workspace_id": os.environ["WS_ID"], "anchor_pane": "",
+d = {"malp": "malp/v1", "mode": os.environ["MODE"], "project": os.environ["PROJECT"],
+     "workspace_id": os.environ["WS_ID"], "anchor_pane": os.environ["ANCHOR_PANE"],
      "panes": [], "tabs": [], "agents": [],
      "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 with open(os.environ["STATE_FILE"], "w", encoding="utf-8") as f:
@@ -216,19 +216,46 @@ except Exception:
 '
 }
 
+_rollback_attached() {  # attached 失败回滚（提案第 5 节）：逆序关记录的 tab；再逆序关不属于任何
+                        # 已记录 tab 的 pane（split 布局全部记录 pane、tab 布局全部归属 tab 故零关）；
+                        # 绝不 workspace close、绝不关闭锚点（锚点不在记录内）
+  STATE_FILE="$STATE_FILE" LAYOUT="$LAYOUT" python3 -c '
+import json, os, subprocess
+with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+    d = json.load(f)
+def close(*args):
+    subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for t in reversed(d.get("tabs") or []):
+    close("tab", "close", t)
+if os.environ["LAYOUT"] != "tab":
+    for p in reversed(d.get("panes") or []):
+        close("pane", "close", p)
+' || return 1
+}
+
 _herdr_fail() {
-  # 失败回滚（add-team-model-attach-restart，提案第 5 节）：状态文件已写入 → 按记录关闭本次
-  # 创建的工作区（owned 模式）后删除状态文件；尚未写入时不做清理（与既有 ws_id 兜底一致）
+  # 失败回滚（add-team-model-attach-restart，提案第 5 节）：状态文件已写入 → 按记录清理
+  # （owned 关闭其记录的工作区；attached 逆序 tab/pane 清理，不动工作区与锚点）后删除状态文件；
+  # 尚未写入时不做清理（与既有 ws_id 兜底一致）
   local rid=""
   if [ -f "$STATE_FILE" ]; then
     rid="$(_state_owned_ws)"
-    [ -n "$rid" ] && herdr workspace close "$rid" >/dev/null 2>&1
+    if [ -n "$rid" ]; then
+      herdr workspace close "$rid" >/dev/null 2>&1
+    else
+      _rollback_attached || true
+    fi
     rm -f "$STATE_FILE"
   elif [ -n "${ws_id:-}" ]; then
     herdr workspace close "$ws_id" >/dev/null 2>&1
   fi
   echo "[team] herdr 拉起失败，降级下一信道" >&2
   return 1
+}
+
+_agent_start_probe() {  # $1=name：agent start 非零退出后立即探测一次——已注册（not_ready/冷启动/trust 屏）
+                        # 返回 0 照旧进入就绪轮询；查询报错（未注册，硬失败）返回 1
+  herdr agent get "$1" >/dev/null 2>&1
 }
 
 # 等待 herdr agent 就绪（interactive_ready 且 idle）：容忍 CLI 冷启动慢与首次 trust 确认屏
@@ -256,10 +283,13 @@ print("yes" if a.get("interactive_ready") and a.get("agent_status") == "idle" el
 start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选)  $4=该 agent 的 cli  $5=role  $6=实际生效模型（空=未指定）
   local name="$1" prompt="$2" cli="$4" model="${6:-}"
   if [ -n "$model" ]; then
-    # 模型名恒为单个 argv（数组展开不经 shell 二次展开），位于命令行末尾（提案第 2 节）
-    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 -- --model "$model" >/dev/null 2>&1 || true
+    # 模型名恒为单个 argv（数组展开不经 shell 二次展开），位于命令行末尾（提案第 2 节）；
+    # 非零退出时立即探测一次：已注册照旧轮询（冷启动容忍），未注册则快速回滚（提案第 3 节）
+    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 -- --model "$model" >/dev/null 2>&1 \
+      || { _agent_start_probe "$name" || { _herdr_fail; return 1; }; }
   else
-    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 >/dev/null 2>&1 || true   # 未指定模型：不得出现 -- 段（现状回归）
+    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 >/dev/null 2>&1 \
+      || { _agent_start_probe "$name" || { _herdr_fail; return 1; }; }   # 未指定模型：不得出现 -- 段（现状回归）
   fi
   wait_herdr_ready "$name" || { _herdr_fail; return 1; }
   herdr agent prompt "$name" "$prompt" >/dev/null 2>&1 \
@@ -344,12 +374,73 @@ exec_pane() {  # $1=workspace_id  $2=承载 pane（tab 布局传 root_pane）  $
   fi
 }
 
+# 附着启动（add-team-model-attach-restart，提案第 3 节）：锚点 pane 永不被 agent 占用、永不关闭
+launch_herdr_attach() {
+  local ws_json ws_id="" pane_id carry i arch_pane tid
+  # tab 布局的工作区 id 解析（撞名检查之前、先于任何 tab create 与 agent start）：HERDR_WORKSPACE_ID
+  # 优先，缺失经 herdr pane get <锚点> 只读解析；仍取不到 exit 2（提案第 1 节）
+  if [ "$LAYOUT" = tab ]; then
+    ws_id="${HERDR_WORKSPACE_ID:-}"
+    if [ -z "$ws_id" ]; then
+      ws_json=$(herdr pane get "$ANCHOR" 2>/dev/null) || ws_json=""
+      [ -n "$ws_json" ] && ws_id=$(json_get "$ws_json" 'd["result"]["pane"]["workspace_id"]') || ws_id=""
+    fi
+    [ -n "$ws_id" ] || { echo "[team] 无法解析附着工作区 id：--workspace current + --layout tab 需要 HERDR_WORKSPACE_ID，或锚点 pane 可经 herdr pane get 查询" >&2; exit 2; }
+  fi
+  preflight_check "$SEG" "$EXEC_N" || return 1
+  # 解析出锚点（附着前置确认）后立即写 attached 初始状态（提案第 4 节）：
+  # split 布局无工作区 id 留空串且不为此发起 pane get
+  state_init attached "$ws_id" "$ANCHOR" || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
+  if [ "$LAYOUT" = split ]; then
+    # split 布局：先从锚点分屏出架构师 pane，再链式向下分屏；锚点永不占用（--no-focus 不抢焦点）
+    ws_json=$(herdr pane split "$ANCHOR" --direction down --ratio 0.5 --cwd "$DIR" --no-focus 2>/dev/null) \
+      || { echo "[team] herdr pane split 失败（架构师）" >&2; _herdr_fail; return 1; }
+    arch_pane=$(json_get "$ws_json" 'd["result"]["pane"]["pane_id"]') || { _herdr_fail; return 1; }
+    state_update pane "$arch_pane" || return 1
+    start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$arch_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
+    i=1
+    carry="$arch_pane"   # 每个执行 pane 从上一个新建 pane 下分（提案第 3 节）
+    while [ "$i" -le "$EXEC_N" ]; do
+      ws_json=$(herdr pane split "$carry" --direction down --ratio 0.5 --cwd "$DIR" --no-focus 2>/dev/null) \
+        || { echo "[team] herdr pane split 失败（执行 #$i）" >&2; _herdr_fail; return 1; }
+      pane_id=$(json_get "$ws_json" 'd["result"]["pane"]["pane_id"]') || { _herdr_fail; return 1; }
+      state_update pane "$pane_id" || return 1
+      carry="$pane_id"
+      start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" "$(exec_model_at "$i")" || return 1
+      i=$((i + 1))
+    done
+  else
+    # tab 布局：架构师与每个执行 agent 各一次 tab create（--no-focus）
+    ws_json=$(herdr tab create --workspace "$ws_id" --cwd "$DIR" --label "malp-arch" --no-focus 2>/dev/null) \
+      || { echo "[team] herdr tab 创建失败（架构师）" >&2; _herdr_fail; return 1; }
+    tid=$(json_get "$ws_json" 'd["result"]["tab"]["tab_id"]') || { _herdr_fail; return 1; }
+    arch_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
+    state_update tab "$tid" "$arch_pane" || return 1
+    start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$arch_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
+    i=1
+    while [ "$i" -le "$EXEC_N" ]; do
+      ws_json=$(herdr tab create --workspace "$ws_id" --cwd "$DIR" --label "malp-exec-$i" --no-focus 2>/dev/null) \
+        || { echo "[team] herdr tab 创建失败（执行 #$i）" >&2; _herdr_fail; return 1; }
+      tid=$(json_get "$ws_json" 'd["result"]["tab"]["tab_id"]') || { _herdr_fail; return 1; }
+      pane_id=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
+      state_update tab "$tid" "$pane_id" || return 1
+      start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" "$(exec_model_at "$i")" || return 1
+      i=$((i + 1))
+    done
+  fi
+  echo "[team] 团队就绪（attached，锚点 $ANCHOR）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
+}
+
 launch_herdr() {
+  if [ "$WS_MODE" = current ]; then
+    launch_herdr_attach || return 1   # 附着当前窗口（提案第 3 节）
+    return 0
+  fi
   local ws_json ws_id="" root_pane pane_id carry i
   preflight_check "$SEG" "$EXEC_N" || return 1   # 撞名检查：先于工作区创建与任何 pane / tab 创建
   ws_json=$(herdr workspace create --label "malp-${DIR##*/}" --cwd "$DIR" --no-focus 2>/dev/null) || { echo "[team] herdr workspace 创建失败" >&2; return 1; }
   ws_id=$(json_get "$ws_json" 'd["result"]["workspace"]["workspace_id"]') || { _herdr_fail; return 1; }
-  state_init "$ws_id" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
+  state_init owned "$ws_id" "" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
   echo "[team] herdr 工作区已建：$ws_id（label malp-${DIR##*/}，布局 $LAYOUT，隔离于现有工作区）"
   start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
@@ -424,6 +515,23 @@ case "${1:-}" in
     if [ -n "$PANE" ] && [ "$WS_MODE" = new ]; then usage; fi                        # --pane 与 --workspace new 同时出现
     if [ "$WS_MODE" = current ] && [ "$CHANNEL" = manual ]; then usage; fi           # 附着与显式手动清单互斥（manual 只能显式传入）
     if [ -n "$NAME_PREFIX" ] && [ -z "$(sanitize_seg "$NAME_PREFIX")" ]; then usage; fi   # 净化后为空
+    # 附着锚点解析（add-team-model-attach-restart，提案第 3 节；先于写 GOAL.md 与任何副作用）：
+    # --pane 显式值优先，其次 HERDR_ENV=1 且 HERDR_PANE_ID 非空时取该值；都取不到则 exit 2 并
+    # 提示改用 --pane 或 --workspace new；任何情况下不读取、不猜测 UI 焦点 pane。
+    # herdr 服务不可用时锚点解析留待信道降级路径处理（auto 落手动清单并提示附着参数不生效，
+    # 提案第 1 节），故此处仅显式 --pane 直接采纳，环境锚点的解析先只读探查 herdr 可用性
+    if [ "$WS_MODE" = current ]; then
+      if [ -n "$PANE" ]; then
+        ANCHOR="$PANE"
+      elif command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
+        if [ "${HERDR_ENV:-}" = "1" ] && [ -n "${HERDR_PANE_ID:-}" ]; then
+          ANCHOR="$HERDR_PANE_ID"
+        else
+          echo "[team] 无法确定附着锚点：--workspace current 需要显式 --pane，或在 herdr 会话内（HERDR_PANE_ID）调用；也可改用 --workspace new" >&2
+          exit 2
+        fi
+      fi
+    fi
     # 项目级命名（add-team-model-attach-restart）：agent 名 malp-<项目段>-arch / malp-<项目段>-exec-<N>；
     # 项目段取 --name-prefix 或仓库根目录名净化派生；工作区 label 维持 malp-<原始目录名>，不随前缀变化
     if [ -n "$NAME_PREFIX" ]; then
