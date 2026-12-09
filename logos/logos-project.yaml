@@ -4,7 +4,7 @@ project:
   methodology: OpenLogos
 tech_stack: {}
 scenario_counter:
-  next_id: 1
+  next_id: 3
 modules:
   - id: core
     name: Skills 资产管理
@@ -24,6 +24,8 @@ resource_index:
     desc: MALP init 铺设用主审登记模板（R7 单主审）：主审域单行追加格式与交接约定。
   - path: skills/multiagent-loop-protocol/templates/NOTIFY.md
     desc: MALP init 铺设用通知板模板（运行态不进版本库）：执行上岗心跳行与监督告警行格式。
+  - path: logos/resources/test/core-S02-test-cases.md
+    desc: S02 team.sh 拉起能力测试用例（按角色模型 / 附着当前窗口 / 安全重启）。涉及 UT-S02（单元测试）与 ST-S02（场景测试）的实现与验收时必读；执行命令 python3 scripts/test_team_launch.py。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案

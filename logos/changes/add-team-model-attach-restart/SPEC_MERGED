@@ -1,0 +1,65 @@
+{
+  "type": "merge_complete",
+  "completed_at": "2026-12-09T13:18:02.253Z",
+  "test_change_set": {
+    "schema": "openlogos/test-change-set@1",
+    "change": "add-team-model-attach-restart",
+    "module": "core",
+    "source": "semantic-before-after-diff",
+    "changed_test_ids": [
+      "ST-S02-01",
+      "ST-S02-02",
+      "ST-S02-03",
+      "ST-S02-04",
+      "UT-S02-01",
+      "UT-S02-02",
+      "UT-S02-03",
+      "UT-S02-04",
+      "UT-S02-05",
+      "UT-S02-06",
+      "UT-S02-07",
+      "UT-S02-08",
+      "UT-S02-09",
+      "UT-S02-10",
+      "UT-S02-11",
+      "UT-S02-12",
+      "UT-S02-13",
+      "UT-S02-14",
+      "UT-S02-15",
+      "UT-S02-16",
+      "UT-S02-17",
+      "UT-S02-18",
+      "UT-S02-19",
+      "UT-S02-20",
+      "UT-S02-21",
+      "UT-S02-22",
+      "UT-S02-23",
+      "UT-S02-24",
+      "UT-S02-25",
+      "UT-S02-26"
+    ],
+    "removed_test_ids": [],
+    "targets": [
+      {
+        "target_path": "logos/resources/test/core-S02-test-cases.md",
+        "before_sha256": null,
+        "after_sha256": "4d5f9e4c1c4b29b602e3fc9d8054101ce96c9b768214155288ae7c77e8677a33"
+      }
+    ],
+    "sha256": "sha256:a0eb8eec792a8d3f1b2d72d897ecb39132351cee7d51a47d2727cdc8ce2c14ce"
+  },
+  "merge_baseline": {
+    "schema": "openlogos/merge-baseline@1",
+    "delta_digest": "sha256:d93df138749b702cc4719f4e8b3be53b2d70bbe7db6066a40f18f9301f127698",
+    "targets": [
+      {
+        "path": "logos/resources/test/core-S02-test-cases.md",
+        "mode": "CREATE",
+        "before": null,
+        "after_sha256": "4d5f9e4c1c4b29b602e3fc9d8054101ce96c9b768214155288ae7c77e8677a33"
+      }
+    ],
+    "prototypes": []
+  },
+  "amendments": []
+}
