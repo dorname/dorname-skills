@@ -50,7 +50,7 @@ section_prompt() {
 }
 
 CLI="claude"; EXEC_N=1; GOAL=""; ARCH_CLI=""; EXEC_CLI=""; CHANNEL="auto"; LAYOUT="tab"
-MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE=""; PANE=""; NAME_PREFIX=""
+MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE="new"; PANE=""; NAME_PREFIX=""   # WS_MODE 缺省 new：未传时与显式 new 完全等价
 valid_cli() { case "$1" in claude|codex|gemini) return 0 ;; *) return 1 ;; esac; }
 # 模型取值校验（add-team-model-attach-restart）：非空、不含空白字符、不以 - 开头；不做模型名枚举
 valid_model() {

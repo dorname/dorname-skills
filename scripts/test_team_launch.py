@@ -314,7 +314,8 @@ def run_team(proj, env, args):
         ["bash", "agent-collab/scripts/team.sh"] + args,
         cwd=str(proj), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, timeout=120,
+        encoding="utf-8", errors="replace",   # 显式解码，不依赖调用方 locale
+        timeout=120,
     )
 
 
