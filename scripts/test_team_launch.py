@@ -982,8 +982,9 @@ def case_ST_S02_01(tmp):
                              "--exec-model", "B,C", "--exec", "2"])
     assert r.returncode == 0, f"预期启动 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
     log = load_log(tmp)
-    # 桩日志编排序列（剔除 status server 可用性探查；规格「桩日志顺序为…」）
-    seq = [(a[1], a[2]) for a in log if a[1:3] != ["status", "server"]]
+    # 桩日志编排序列：对整份桩日志逐项比对（条目 #15 H3 还原；显式 herdr 信道不再探查 status
+    # server，首项即 agent list，与测试规格该行一致）
+    seq = [(a[1], a[2]) for a in log]
     expected_seq = [("agent", "list"),
                     ("pane", "split"), ("agent", "start"), ("agent", "get"), ("agent", "prompt"),
                     ("pane", "split"), ("agent", "start"), ("agent", "get"), ("agent", "prompt"),

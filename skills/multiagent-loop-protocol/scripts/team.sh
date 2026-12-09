@@ -175,8 +175,18 @@ d = {"malp": "malp/v1", "mode": os.environ["MODE"], "project": os.environ["PROJE
      "workspace_id": os.environ["WS_ID"], "anchor_pane": os.environ["ANCHOR_PANE"],
      "panes": [], "tabs": [], "agents": [],
      "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-with open(os.environ["STATE_FILE"], "w", encoding="utf-8") as f:
-    json.dump(d, f, ensure_ascii=False)
+p = os.environ["STATE_FILE"]
+tmp = p + ".tmp"
+try:
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, p)   # 原子覆盖：任一时刻失败不损坏既有状态文件（条目 #15 H1）
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 ' || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
 }
 
@@ -184,8 +194,13 @@ state_update() {  # $1=op: pane <id> | tab <tab_id> <root_pane> | agent <name> <
   STATE_FILE="$STATE_FILE" python3 -c '
 import json, os, sys
 p = os.environ["STATE_FILE"]
-with open(p, encoding="utf-8") as f:
-    d = json.load(f)
+tmp = p + ".tmp"
+try:
+    with open(p, encoding="utf-8") as f:
+        d = json.load(f)
+except Exception:
+    print("[team] 状态文件无法解析，跳过本次状态更新。", file=sys.stderr, flush=True)
+    sys.exit(1)
 a = sys.argv[1:]
 if a[0] == "pane":
     d["panes"].append(a[1])
@@ -196,8 +211,16 @@ elif a[0] == "agent":
     # model：该 agent 实际生效的模型，未指定为 null（提案第 4 节 schema）
     d["agents"].append({"name": a[1], "role": a[2], "cli": a[3],
                         "model": a[4] if a[4] != "" else None, "pane": a[5]})
-with open(p, "w", encoding="utf-8") as f:
-    json.dump(d, f, ensure_ascii=False)
+try:
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False)
+    os.replace(tmp, p)   # 原子覆盖：任一时刻失败不损坏既有状态文件（条目 #15 H1）
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 ' "$@" || { echo "[team] 状态文件更新失败" >&2; _herdr_fail; return 1; }
 }
 
@@ -218,18 +241,22 @@ except Exception:
 
 _rollback_attached() {  # attached 失败回滚（提案第 5 节）：逆序关记录的 tab；再逆序关不属于任何
                         # 已记录 tab 的 pane（split 布局全部记录 pane、tab 布局全部归属 tab 故零关）；
-                        # 绝不 workspace close、绝不关闭锚点（锚点不在记录内）
+                        # 绝不 workspace close、绝不关闭锚点（锚点不在记录内）；状态文件无法解析时
+                        # 输出提示并跳过资源清理，不因 Python 异常中断后续清理（条目 #15 H2）
   STATE_FILE="$STATE_FILE" LAYOUT="$LAYOUT" python3 -c '
 import json, os, subprocess
-with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
-    d = json.load(f)
 def close(*args):
     subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-for t in reversed(d.get("tabs") or []):
-    close("tab", "close", t)
-if os.environ["LAYOUT"] != "tab":
-    for p in reversed(d.get("panes") or []):
-        close("pane", "close", p)
+try:
+    with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+        d = json.load(f)
+    for t in reversed(d.get("tabs") or []):
+        close("tab", "close", t)
+    if os.environ["LAYOUT"] != "tab":
+        for p in reversed(d.get("panes") or []):
+            close("pane", "close", p)
+except Exception:
+    print("[team] 状态文件无法解析，跳过 attached 资源清理。", flush=True)
 ' || return 1
 }
 
@@ -257,22 +284,26 @@ _stop_attached() {  # attached 的 stop（提案第 5 节）：tabs 非空视为
                     # 且不出现 pane close；tabs 空视为 split 布局——逆序 herdr pane close 且不出现
                     # tab close（记录的 pane 均为 pane split 创建，锚点不在记录内）；记录的 id 已
                     # 不存在（herdr 报错）→ 跳过提示、不中断；全程不 workspace close、不关锚点
-                    # 与任何不在状态文件内的资源
+                    # 与任何不在状态文件内的资源；状态文件无法解析 → 输出提示、跳过资源关闭，
+                    # 不因 Python 异常中止（条目 #15 H2）
   STATE_FILE="$STATE_FILE" python3 -c '
 import json, os, subprocess
-with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
-    d = json.load(f)
-def close(*args):
-    r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if r.returncode != 0:
-        print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
-tabs = d.get("tabs") or []
-if tabs:
-    for t in reversed(tabs):
-        close("tab", "close", t)
-else:
-    for p in reversed(d.get("panes") or []):
-        close("pane", "close", p)
+try:
+    with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+        d = json.load(f)
+    def close(*args):
+        r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode != 0:
+            print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
+    tabs = d.get("tabs") or []
+    if tabs:
+        for t in reversed(tabs):
+            close("tab", "close", t)
+    else:
+        for p in reversed(d.get("panes") or []):
+            close("pane", "close", p)
+except Exception:
+    print("[team] 状态文件无法解析，跳过 attached 资源关闭。", flush=True)
 '
 }
 
@@ -544,12 +575,13 @@ case "${1:-}" in
     # 附着锚点解析（add-team-model-attach-restart，提案第 3 节；先于写 GOAL.md 与任何副作用）：
     # --pane 显式值优先，其次 HERDR_ENV=1 且 HERDR_PANE_ID 非空时取该值；都取不到则 exit 2 并
     # 提示改用 --pane 或 --workspace new；任何情况下不读取、不猜测 UI 焦点 pane。
-    # herdr 服务不可用时锚点解析留待信道降级路径处理（auto 落手动清单并提示附着参数不生效，
-    # 提案第 1 节），故此处仅显式 --pane 直接采纳，环境锚点的解析先只读探查 herdr 可用性
+    # 显式 herdr 信道不再探查 status server（该信道随后自会校验 herdr 可用性，条目 #15 H3）；
+    # --channel auto 维持探查：herdr 服务不可用时锚点解析留待信道降级路径处理（auto 落手动
+    # 清单并提示附着参数不生效，提案第 1 节）
     if [ "$WS_MODE" = current ]; then
       if [ -n "$PANE" ]; then
         ANCHOR="$PANE"
-      elif command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
+      elif [ "$CHANNEL" = herdr ] || { command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; }; then
         if [ "${HERDR_ENV:-}" = "1" ] && [ -n "${HERDR_PANE_ID:-}" ]; then
           ANCHOR="$HERDR_PANE_ID"
         else
@@ -611,7 +643,9 @@ case "${1:-}" in
       echo "[team] 拉起信道：$CHANNEL（显式指定——不可用即报错，不静默降级）"
       case "$CHANNEL" in
         herdr)
-          if command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
+          # herdr 可用性由 launch_herdr 的首个 herdr 调用（preflight 存活名单）校验——不可用即
+          # 规则 4 保守退出，不降级（条目 #15 H3：校验阶段与显式信道不再探查 status server）
+          if command -v herdr >/dev/null 2>&1; then
             launch_herdr || { echo "[team] herdr 拉起失败（--channel herdr，不降级）" >&2; exit 1; }
           else
             echo "[team] herdr 不可用（未安装或 server 未 running）——--channel herdr 不降级" >&2
