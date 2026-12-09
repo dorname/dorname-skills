@@ -813,6 +813,62 @@ def case_UT_S02_06(tmp):
         shutil.rmtree(t3, ignore_errors=True)
 
 
+def case_UT_S02_07(tmp):
+    """附着加分屏的调用序列与锚点保护（订正后：3 次分屏，锚点永不占用）。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "split", "--exec", "2"])
+    assert r.returncode == 0, f"预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    log = load_log(tmp)
+    assert calls_of(log, "workspace", "create") == [], "预期无 workspace create"
+    splits = calls_of(log, "pane", "split")
+    assert len(splits) == 3, \
+        f"预期 pane split 恰 3 次（架构师 1 格加执行 2 格），实得 {len(splits)} 次"
+    assert [a[3] for a in splits] == ["wR:p1", "wR:p2", "wR:p3"], \
+        f"预期 3 次 pane split 目标依次为 wR:p1、wR:p2、wR:p3，实得 {[a[3] for a in splits]}"
+    for a in splits:
+        assert a[a.index("--direction") + 1] == "down", \
+            f"预期 pane split 含 --direction down，实得 {a}"
+        assert "--no-focus" in a, f"预期 pane split 含 --no-focus，实得 {a}"
+    panes = [a[a.index("--pane") + 1] for a in agent_start_argv(log)]
+    assert panes == ["wR:p2", "wR:p3", "wR:p4"], \
+        f"预期架构师 --pane wR:p2、执行依次 wR:p3、wR:p4，实得 {panes}"
+    assert "wR:p1" not in panes, "预期锚点 wR:p1 从未出现在任何 --pane"
+
+
+def case_UT_S02_17(tmp):
+    """attached 模式 stop 只关自建 pane（订正后：3 次逆序关闭，锚点不关）。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "split", "--exec", "2"])
+    assert r.returncode == 0, f"预期启动 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    closes = [a[3] for a in calls_of(load_log(tmp), "pane", "close")]
+    assert closes == ["wR:p4", "wR:p3", "wR:p2"], \
+        f"预期 pane close 恰 3 次且目标依次逆序为 wR:p4、wR:p3、wR:p2，实得 {closes}"
+    assert calls_of(load_log(tmp), "workspace", "close") == [], "预期无 workspace close"
+    assert "wR:p1" not in closes, "预期无任何以锚点 wR:p1 为目标的关闭"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
+def case_UT_S02_20(tmp):
+    """stop 对已失效 pane 的容错（订正后：首个失败后其余 pane 仍逐个尝试，共 3 次）。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "split", "--exec", "2"])
+    assert r.returncode == 0, f"预期启动 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    write_cfg(tmp, {"server": "running", "fail": {"pane close": 1}})   # 完成启动后注入首个 close 失败
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    closes = calls_of(load_log(tmp), "pane", "close")
+    assert len(closes) == 3, \
+        f"预期 pane close 共 3 次（首个失败后其余 pane 仍逐个尝试关闭），实得 {len(closes)} 次"
+    assert "跳过" in (r2.stdout + r2.stderr), \
+        f"预期标准输出或标准错误含跳过提示，实得 stdout={r2.stdout!r} stderr={r2.stderr!r}"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
 def case_UT_S02_08(tmp):
     """附着加标签页布局：无 workspace create / pane split，tab create 带 --no-focus，状态记录 tabs。"""
     proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2, "next_tab_no": 2},
@@ -1026,32 +1082,35 @@ def case_ST_S02_01(tmp):
 
 
 CASES = [
+    ("UT-S02-01", case_UT_S02_01),
+    ("UT-S02-02", case_UT_S02_02),
+    ("UT-S02-03", case_UT_S02_03),
     ("UT-S02-04", case_UT_S02_04),
-    ("UT-S02-25", case_UT_S02_25),
-    ("UT-S02-26", case_UT_S02_26),
+    ("UT-S02-05", case_UT_S02_05),
+    ("UT-S02-06", case_UT_S02_06),
+    ("UT-S02-07", case_UT_S02_07),
+    ("UT-S02-08", case_UT_S02_08),
+    ("UT-S02-09", case_UT_S02_09),
+    ("UT-S02-10", case_UT_S02_10),
     ("UT-S02-11", case_UT_S02_11),
     ("UT-S02-12", case_UT_S02_12),
     ("UT-S02-13", case_UT_S02_13),
     ("UT-S02-14", case_UT_S02_14),
     ("UT-S02-15", case_UT_S02_15),
     ("UT-S02-16", case_UT_S02_16),
+    ("UT-S02-17", case_UT_S02_17),
+    ("UT-S02-18", case_UT_S02_18),
     ("UT-S02-19", case_UT_S02_19),
+    ("UT-S02-20", case_UT_S02_20),
     ("UT-S02-21", case_UT_S02_21),
+    ("UT-S02-22", case_UT_S02_22),
     ("UT-S02-23", case_UT_S02_23),
     ("UT-S02-24", case_UT_S02_24),
-    ("ST-S02-03", case_ST_S02_03),
-    ("UT-S02-01", case_UT_S02_01),
-    ("UT-S02-02", case_UT_S02_02),
-    ("UT-S02-03", case_UT_S02_03),
-    ("UT-S02-05", case_UT_S02_05),
-    ("UT-S02-06", case_UT_S02_06),
-    ("UT-S02-08", case_UT_S02_08),
-    ("UT-S02-09", case_UT_S02_09),
-    ("UT-S02-10", case_UT_S02_10),
-    ("UT-S02-22", case_UT_S02_22),
-    ("ST-S02-02", case_ST_S02_02),
-    ("UT-S02-18", case_UT_S02_18),
+    ("UT-S02-25", case_UT_S02_25),
+    ("UT-S02-26", case_UT_S02_26),
     ("ST-S02-01", case_ST_S02_01),
+    ("ST-S02-02", case_ST_S02_02),
+    ("ST-S02-03", case_ST_S02_03),
 ]
 
 
