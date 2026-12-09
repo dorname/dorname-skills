@@ -180,7 +180,7 @@ with open(os.environ["STATE_FILE"], "w", encoding="utf-8") as f:
 ' || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
 }
 
-state_update() {  # $1=op: pane <id> | tab <tab_id> <root_pane> | agent <name> <role> <cli> <pane>
+state_update() {  # $1=op: pane <id> | tab <tab_id> <root_pane> | agent <name> <role> <cli> <model> <pane>
   STATE_FILE="$STATE_FILE" python3 -c '
 import json, os, sys
 p = os.environ["STATE_FILE"]
@@ -193,8 +193,9 @@ elif a[0] == "tab":
     d["tabs"].append(a[1])
     d["panes"].append(a[2])
 elif a[0] == "agent":
-    # model：模型透传未接通（后续条目实现），实际生效模型为空 → 恒 null；接通后改为写实际值
-    d["agents"].append({"name": a[1], "role": a[2], "cli": a[3], "model": None, "pane": a[4]})
+    # model：该 agent 实际生效的模型，未指定为 null（提案第 4 节 schema）
+    d["agents"].append({"name": a[1], "role": a[2], "cli": a[3],
+                        "model": a[4] if a[4] != "" else None, "pane": a[5]})
 with open(p, "w", encoding="utf-8") as f:
     json.dump(d, f, ensure_ascii=False)
 ' "$@" || { echo "[team] 状态文件更新失败" >&2; _herdr_fail; return 1; }
@@ -252,14 +253,23 @@ print("yes" if a.get("interactive_ready") and a.get("agent_status") == "idle" el
   return 1
 }
 
-start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选；空则复用已注册 agent)  $4=该 agent 的 cli  $5=role（状态文件记录用）
-  local name="$1" prompt="$2" cli="$4"
-  herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 >/dev/null 2>&1 || true   # 慢启动/trust 屏报 not_ready，agent 可能已注册，由 wait 兜底
+start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选)  $4=该 agent 的 cli  $5=role  $6=实际生效模型（空=未指定）
+  local name="$1" prompt="$2" cli="$4" model="${6:-}"
+  if [ -n "$model" ]; then
+    # 模型名恒为单个 argv（数组展开不经 shell 二次展开），位于命令行末尾（提案第 2 节）
+    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 -- --model "$model" >/dev/null 2>&1 || true
+  else
+    herdr agent start "$name" --kind "$cli" --pane "${3:-}" --timeout 120000 >/dev/null 2>&1 || true   # 未指定模型：不得出现 -- 段（现状回归）
+  fi
   wait_herdr_ready "$name" || { _herdr_fail; return 1; }
   herdr agent prompt "$name" "$prompt" >/dev/null 2>&1 \
     || { echo "[team] herdr prompt 注入失败（$name）" >&2; _herdr_fail; return 1; }
-  state_update agent "$name" "${5:-}" "$cli" "${3:-}"   # 注册成功，即时更新状态文件（提案第 4 节）
-  echo "[team] $name（$cli）就绪并已注入上岗词。"
+  state_update agent "$name" "${5:-}" "$cli" "$model" "${3:-}"   # 注册成功，即时更新状态文件（含实际生效模型）
+  if [ -n "$model" ]; then
+    echo "[team] $name（$cli · $model）就绪并已注入上岗词。"
+  else
+    echo "[team] $name（$cli）就绪并已注入上岗词。"   # 未指定模型：与现状逐字一致
+  fi
 }
 
 exec_cli_at() {  # $1=执行编号(1-based)：--exec-cli 逗号列表按编号轮流，否则全体用 --cli
@@ -270,11 +280,47 @@ exec_cli_at() {  # $1=执行编号(1-based)：--exec-cli 逗号列表按编号�
   fi
 }
 
+exec_model_at() {  # $1=执行编号(1-based)：--exec-model 列表按编号轮流（继承 --model 已并入列表）；空=未指定
+  if [ "${#EXEC_MODELS[@]}" -gt 0 ]; then
+    printf '%s' "${EXEC_MODELS[$(( ($1 - 1) % ${#EXEC_MODELS[@]} ))]}"
+  fi
+}
+
 # 手动清单启动命令：--cmd-template 显式时统一模板，否则按该 agent 的 CLI 缺省；
-# 上岗词内联替换 {prompt} 占位（双引号转义；不用 printf 当模板引擎——无 % 转换符会忽略参数）
-build_cmd() {  # $1=cli  $2=prompt 原文
-  local cli="$1" prompt="$2" tmpl esc
-  if [ -n "$CMD_TEMPLATE" ]; then tmpl="$CMD_TEMPLATE"; else tmpl="$cli \"{prompt}\""; fi
+# 上岗词内联替换 {prompt} 占位（双引号转义；不用 printf 当模板引擎——无 % 转换符会忽略参数）；
+# 模型参数（提案第 2 节）：缺省模板拼 --model '<模型>'（POSIX 单引号包裹、内部 ' 替换为 '\''）；
+# 显式模板经 {model} 占位展开（无模型为空串），模板不含 {model} 且指定了模型则提示未生效
+build_cmd() {  # $1=cli  $2=prompt 原文  $3=该 agent 实际生效模型（空=未指定）
+  local cli="$1" prompt="$2" model="${3:-}" tmpl esc em mrep
+  if [ -n "$CMD_TEMPLATE" ]; then
+    tmpl="$CMD_TEMPLATE"
+    if [ -n "$model" ]; then
+      em="${model//\'/\'\\\'\'}"   # POSIX 单引号转义：内部 ' 替换为 '\''
+      case "$tmpl" in
+        *"{model} "*)
+          # {model} 连同其后紧邻的一个空白整体替换（监督条目 11 问询 11-1 裁决 (a)）：
+          # 有模型时展开为 --model '<模型>' 加一个空格，使模板自带空格不残留双空格
+          tmpl="${tmpl//\{model\} /--model \'$em\' }" ;;
+        *" {model}"*)
+          tmpl="${tmpl// \{model\}/ --model \'$em\'}" ;;   # 后无空白则连同其前一个空白
+        *"{model}"*)
+          tmpl="${tmpl//\{model\}/--model \'$em\'}" ;;
+        *)
+          echo "[team] --cmd-template 未包含 {model} 占位，模型参数未生效" >&2 ;;
+      esac
+    else
+      case "$tmpl" in
+        *"{model} "*) tmpl="${tmpl//\{model\} /}" ;;      # 无模型：连同后继空白整体为空串
+        *" {model}"*) tmpl="${tmpl// \{model\}/}" ;;
+        *"{model}"*)  tmpl="${tmpl//\{model\}/}" ;;
+      esac
+    fi
+  elif [ -n "$model" ]; then
+    em="${model//\'/\'\\\'\'}"
+    tmpl="$cli --model '$em' \"{prompt}\""
+  else
+    tmpl="$cli \"{prompt}\""   # 不传模型：与现状逐字一致（不含 --model）
+  fi
   esc="${prompt//\"/\\\"}"
   printf '%s' "${tmpl//\{prompt\}/$esc}"
 }
@@ -306,13 +352,13 @@ launch_herdr() {
   state_init "$ws_id" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
   echo "[team] herdr 工作区已建：$ws_id（label malp-${DIR##*/}，布局 $LAYOUT，隔离于现有工作区）"
-  start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" || return 1
+  start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
   i=1
   carry="$root_pane"   # split 布局链式分屏：每个执行 pane 从上一个 pane 下分（高度均匀）；tab 布局不用
   while [ "$i" -le "$EXEC_N" ]; do
     pane_id=$(exec_pane "$ws_id" "$carry" "$i") || return 1
     carry="$pane_id"
-    start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" || return 1
+    start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" "$(exec_model_at "$i")" || return 1
     i=$((i + 1))
   done
   echo "[team] 团队就绪（herdr 工作区 $ws_id）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
@@ -325,11 +371,11 @@ launch_manual() {
   fi
   echo "[team] herdr 不可用——以下为手动启动命令清单（逐条执行）："
   echo "  1) 架构师（$ARCH_CLI）："
-  echo "     cd $DIR && $(build_cmd "$ARCH_CLI" "$ARCH_PROMPT")"
+  echo "     cd $DIR && $(build_cmd "$ARCH_CLI" "$ARCH_PROMPT" "$ARCH_MODEL_F")"
   i=1
   while [ "$i" -le "$EXEC_N" ]; do
     echo "  $((i + 1))) 执行 agent #$i（$(exec_cli_at "$i")）："
-    echo "     cd $DIR && $(build_cmd "$(exec_cli_at "$i")" "$EXEC_PROMPT")"
+    echo "     cd $DIR && $(build_cmd "$(exec_cli_at "$i")" "$EXEC_PROMPT" "$(exec_model_at "$i")")"
     i=$((i + 1))
   done
   echo "[team] 清单即交付（架构师规划 → 拆单派单 → 执行按 R8 自动取任务 → 复验归档 → 交付汇报）。"
@@ -384,6 +430,15 @@ case "${1:-}" in
       SEG="$(derive_seg "$NAME_PREFIX" "")"
     else
       SEG="$(derive_seg "${DIR##*/}" "proj")"
+    fi
+    # 模型继承与轮换（add-team-model-attach-restart，提案第 2 节）：--model 为全体缺省，
+    # --arch-model 继承 --model；--exec-model 逗号列表按执行编号轮流（EXEC_MODELS 已在校验拆出），
+    # 未显式 --exec-model 时执行全体继承 --model；轮换写法参照 exec_cli_at，不新建机制
+    if [ -n "$ARCH_MODEL" ]; then ARCH_MODEL_F="$ARCH_MODEL"; else ARCH_MODEL_F="$MODEL"; fi
+    if [ -z "$EXEC_MODEL" ] && [ -n "$MODEL" ]; then
+      EXEC_MODELS=("$MODEL")
+    elif [ -z "$EXEC_MODEL" ]; then
+      EXEC_MODELS=()
     fi
     EXEC_CLIS=()
     if [ -n "$EXEC_CLI" ]; then

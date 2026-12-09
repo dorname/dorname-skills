@@ -675,6 +675,141 @@ def case_ST_S02_03(tmp):
         f"④预期工作区 label 仍为 malp-proj（全程共 2 次 create），实得 {labels}"
 
 
+def _agent_start_tails(log):
+    """每条 agent start 的末尾三项（模型透传段）与 --kind/--pane 值。"""
+    out = []
+    for a in agent_start_argv(log):
+        kind = a[a.index("--kind") + 1] if "--kind" in a else None
+        pane = a[a.index("--pane") + 1] if "--pane" in a else None
+        out.append({"tail": tuple(a[-3:]), "has_ddash": "--" in a, "kind": kind, "pane": pane})
+    return out
+
+
+def case_UT_S02_01(tmp):
+    """按角色模型透传到 herdr：arch/exec 末尾 -- --model <值>，轮流与承载 pane。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--arch-model", "A", "--exec-model", "B,C", "--exec", "3"])
+    assert r.returncode == 0, f"预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    starts = agent_start_argv(load_log(tmp))
+    assert len(starts) == 4, f"预期桩日志恰 4 条 agent start，实得 {len(starts)} 条"
+    assert [a[3] for a in starts] == ["malp-proj-arch", "malp-proj-exec-1",
+                                      "malp-proj-exec-2", "malp-proj-exec-3"], \
+        f"预期 agent 名依次为 malp-proj-arch/exec-1/2/3，实得 {[a[3] for a in starts]}"
+    tails = _agent_start_tails(load_log(tmp))
+    expected_tails = [("--", "--model", "A"), ("--", "--model", "B"),
+                      ("--", "--model", "C"), ("--", "--model", "B")]
+    got_tails = [t["tail"] for t in tails]
+    assert got_tails == expected_tails, \
+        f"预期 4 条 agent start 末尾三项依次为 {expected_tails}，实得 {got_tails}"
+    for t in tails:
+        assert t["kind"] == "claude", f"预期每条均含 --kind claude，实得 {t['kind']!r}"
+    got_panes = [t["pane"] for t in tails]
+    assert got_panes == ["w1:p1", "w1:p2", "w1:p3", "w1:p4"], \
+        f"预期 --pane 取各自的承载 pane id（w1:p1～p4），实得 {got_panes}"
+
+
+def case_UT_S02_02(tmp):
+    """全体缺省与按角色继承：--model 缺省、--arch-model 覆盖、不传时无 -- 段（现状回归）。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--model", "X", "--exec", "2"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    tails = [t["tail"] for t in _agent_start_tails(load_log(tmp))]
+    assert tails == [("--", "--model", "X")] * 3, \
+        f"①预期架构师与 2 个执行末尾三项均为 -- --model X，实得 {tails}"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={"server": "running"})
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--model", "X", "--arch-model", "Y", "--exec", "1"])
+        assert r2.returncode == 0, f"②预期 exit 0，实得 {r2.returncode}"
+        tails2 = [t["tail"] for t in _agent_start_tails(load_log(t2))]
+        assert tails2 == [("--", "--model", "Y"), ("--", "--model", "X")], \
+            f"②预期架构师末尾 --model Y、执行末尾 --model X，实得 {tails2}"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+    t3 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj3, env3 = setup(t3, cfg={"server": "running"})
+        r3 = run_team(proj3, env3, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+        assert r3.returncode == 0, f"③预期 exit 0，实得 {r3.returncode}"
+        for a in agent_start_argv(load_log(t3)):
+            assert "--" not in a, \
+                f"③预期不传模型时 agent start 的 argv 不含 -- 段（现状回归），实得 {a}"
+    finally:
+        shutil.rmtree(t3, ignore_errors=True)
+
+
+def case_UT_S02_03(tmp):
+    """含特殊字符的模型名单参数透传：不拆分、不二次转义。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--arch-model", "ccs-x--m[1M]", "--exec-model", "it's", "--exec", "1"])
+    assert r.returncode == 0, f"预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    starts = agent_start_argv(load_log(tmp))
+    assert len(starts) == 2, f"预期两条 agent start，实得 {len(starts)} 条"
+    for a, expected in zip(starts, ["ccs-x--m[1M]", "it's"]):
+        i = a.index("--model")
+        assert len(a) - (i + 1) == 1, \
+            f"预期 --model 之后恰为一项（位于命令行末尾），实得 {a[i + 1:]}"
+        assert a[i + 1] == expected, \
+            f"预期 --model 值逐字等于 {expected!r}（未拆分未转义），实得 {a[i + 1]!r}"
+
+
+def case_UT_S02_05(tmp):
+    """手动清单拼接模型参数：POSIX 单引号转义；不传模型时不含 --model（现状回归）。"""
+    proj, env = setup(tmp, cfg={})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "manual",
+                             "--arch-model", "glm-5.4[1M]", "--exec-model", "it's", "--exec", "1"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    assert "claude --model 'glm-5.4[1M]' " in r.stdout, \
+        f"①预期架构师命令含 claude --model 'glm-5.4[1M]' ，实得 {r.stdout!r}"
+    assert "--model 'it'\\''s'" in r.stdout, \
+        f"①预期执行命令含 --model 'it'\\''s'（POSIX 单引号转义），实得 {r.stdout!r}"
+    assert calls_of(load_log(tmp), "status", "server") == [], "①预期无桩调用"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={})
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "manual", "--exec", "1"])
+        assert r2.returncode == 0, f"②预期 exit 0，实得 {r2.returncode}"
+        assert "--model" not in r2.stdout, "②预期输出不含 --model（现状回归）"
+        assert calls_of(load_log(t2), "status", "server") == [], "②预期无桩调用"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+
+
+def case_UT_S02_06(tmp):
+    """--cmd-template 的 {model} 占位：展开、空串与「模型参数未生效」提示。"""
+    proj, env = setup(tmp, cfg={})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "manual",
+                             "--cmd-template", 'claude {model} "{prompt}"',
+                             "--arch-model", "A", "--exec", "1"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    assert "claude --model 'A' \"" in r.stdout, \
+        f"①预期输出含 claude --model 'A' \"，实得 {r.stdout!r}"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={})
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "manual",
+                                    "--cmd-template", 'claude {model} "{prompt}"', "--exec", "1"])
+        assert r2.returncode == 0, f"②预期 exit 0，实得 {r2.returncode}"
+        assert 'claude "' in r2.stdout, \
+            f"②预期 {r'{model}'} 展开为空串后输出含 claude \"，实得 {r2.stdout!r}"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+    t3 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj3, env3 = setup(t3, cfg={})
+        r3 = run_team(proj3, env3, ["start", "--goal", "G", "--channel", "manual",
+                                    "--cmd-template", 'claude "{prompt}"',
+                                    "--arch-model", "A", "--exec", "1"])
+        assert r3.returncode == 0, f"③预期 exit 0，实得 {r3.returncode}"
+        assert "模型参数未生效" in (r3.stdout + r3.stderr), \
+            f"③预期输出含「模型参数未生效」，实得 stdout={r3.stdout!r} stderr={r3.stderr!r}"
+    finally:
+        shutil.rmtree(t3, ignore_errors=True)
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
@@ -690,6 +825,11 @@ CASES = [
     ("UT-S02-23", case_UT_S02_23),
     ("UT-S02-24", case_UT_S02_24),
     ("ST-S02-03", case_ST_S02_03),
+    ("UT-S02-01", case_UT_S02_01),
+    ("UT-S02-02", case_UT_S02_02),
+    ("UT-S02-03", case_UT_S02_03),
+    ("UT-S02-05", case_UT_S02_05),
+    ("UT-S02-06", case_UT_S02_06),
 ]
 
 
