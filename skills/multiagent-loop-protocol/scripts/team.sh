@@ -50,7 +50,23 @@ section_prompt() {
 }
 
 CLI="claude"; EXEC_N=1; GOAL=""; ARCH_CLI=""; EXEC_CLI=""; CHANNEL="auto"; LAYOUT="tab"
+MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE=""; PANE=""; NAME_PREFIX=""
 valid_cli() { case "$1" in claude|codex|gemini) return 0 ;; *) return 1 ;; esac; }
+# 模型取值校验（add-team-model-attach-restart）：非空、不含空白字符、不以 - 开头；不做模型名枚举
+valid_model() {
+  [ -n "$1" ] || return 1
+  case "$1" in *[[:space:]]*|-*) return 1 ;; esac
+  return 0
+}
+# 项目段净化前半（add-team-model-attach-restart）：转小写 → 非 [a-z0-9_-] 替换为 - →
+# 合并连续 - → 去首尾 -；本条目仅用于 --name-prefix 净化后判空校验（按字符替换，python3 处理 UTF-8）
+sanitize_seg() {
+  printf '%s' "$1" | python3 -c 'import re,sys
+s = sys.stdin.read().lower()
+s = re.sub(r"[^a-z0-9_-]", "-", s)
+s = re.sub(r"-+", "-", s).strip("-")
+print(s, end="")'
+}
 usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍能正确 exit 2
   echo >&2 "用法：team.sh start --goal \"<目标>\" [--exec N] [--cli claude|codex|gemini]"
   echo >&2 "                    [--arch-cli <cli>] [--exec-cli <cli[,cli...]>]"
@@ -156,6 +172,9 @@ launch_herdr() {
 
 launch_manual() {
   local i
+  if [ "$WS_MODE" = current ]; then   # auto 信道降级落手动清单：附着参数无处生效，须明示
+    echo "[team] 附着参数在手动清单下不生效"
+  fi
   echo "[team] herdr 不可用——以下为手动启动命令清单（逐条执行）："
   echo "  1) 架构师（$ARCH_CLI）："
   echo "     cd $DIR && $(build_cmd "$ARCH_CLI" "$ARCH_PROMPT")"
@@ -183,11 +202,35 @@ case "${1:-}" in
         --channel) CHANNEL="${2:-}"; case "$CHANNEL" in auto|herdr|manual) ;; *) usage;; esac; shift 2 ;;
         --layout) LAYOUT="${2:-}"; case "$LAYOUT" in tab|split) ;; *) usage;; esac; shift 2 ;;
         --cmd-template) CMD_TEMPLATE="${2:-}"; [ -n "$CMD_TEMPLATE" ] || usage; shift 2 ;;
+        --model) MODEL="${2:-}"; [ -n "$MODEL" ] || usage; shift 2 ;;
+        --arch-model) ARCH_MODEL="${2:-}"; [ -n "$ARCH_MODEL" ] || usage; shift 2 ;;
+        --exec-model) EXEC_MODEL="${2:-}"; [ -n "$EXEC_MODEL" ] || usage; shift 2 ;;
+        --workspace) WS_MODE="${2:-}"; case "$WS_MODE" in new|current) ;; *) usage;; esac; shift 2 ;;
+        --pane) PANE="${2:-}"; [ -n "$PANE" ] || usage; shift 2 ;;
+        --name-prefix) NAME_PREFIX="${2:-}"; [ -n "$NAME_PREFIX" ] || usage; shift 2 ;;
         *) usage ;;
       esac
     done
     [ -n "$GOAL" ] || usage
     [ "$LAYOUT" = split ] && [ "$CHANNEL" = manual ] && { echo "[team] --layout split 仅 herdr 信道适用（manual 无窗口概念）" >&2; exit 2; }
+    # —— 新参数校验（add-team-model-attach-restart）：全部先于写 GOAL.md、写状态文件
+    #    与任何有副作用的 herdr 调用；校验失败一律走既有 usage（exit 2）。
+    if [ -n "$MODEL" ]; then valid_model "$MODEL" || usage; fi            # 未传不校验；非空即须合法
+    if [ -n "$ARCH_MODEL" ]; then valid_model "$ARCH_MODEL" || usage; fi
+    if [ -n "$EXEC_MODEL" ]; then
+      # 逗号列表空项非法：bash read -ra 会丢弃末尾空项，空项以「相邻逗号 / 首尾逗号」判定
+      case "$EXEC_MODEL" in
+        *,*,,*|,*|*,) usage ;;
+      esac
+      EXEC_MODELS=()
+      IFS=',' read -r -a EXEC_MODELS <<< "$EXEC_MODEL"
+      for m in "${EXEC_MODELS[@]}"; do
+        valid_model "$m" || usage
+      done
+    fi
+    if [ -n "$PANE" ] && [ "$WS_MODE" = new ]; then usage; fi                        # --pane 与 --workspace new 同时出现
+    if [ "$WS_MODE" = current ] && [ "$CHANNEL" = manual ]; then usage; fi           # 附着与显式手动清单互斥（manual 只能显式传入）
+    if [ -n "$NAME_PREFIX" ] && [ -z "$(sanitize_seg "$NAME_PREFIX")" ]; then usage; fi   # 净化后为空
     EXEC_CLIS=()
     if [ -n "$EXEC_CLI" ]; then
       IFS=',' read -r -a EXEC_CLIS <<< "$EXEC_CLI"
