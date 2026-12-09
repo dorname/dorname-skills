@@ -253,6 +253,29 @@ _herdr_fail() {
   return 1
 }
 
+_stop_attached() {  # attached 的 stop（提案第 5 节）：tabs 非空视为 tab 布局——逆序 herdr tab close
+                    # 且不出现 pane close；tabs 空视为 split 布局——逆序 herdr pane close 且不出现
+                    # tab close（记录的 pane 均为 pane split 创建，锚点不在记录内）；记录的 id 已
+                    # 不存在（herdr 报错）→ 跳过提示、不中断；全程不 workspace close、不关锚点
+                    # 与任何不在状态文件内的资源
+  STATE_FILE="$STATE_FILE" python3 -c '
+import json, os, subprocess
+with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+    d = json.load(f)
+def close(*args):
+    r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if r.returncode != 0:
+        print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
+tabs = d.get("tabs") or []
+if tabs:
+    for t in reversed(tabs):
+        close("tab", "close", t)
+else:
+    for p in reversed(d.get("panes") or []):
+        close("pane", "close", p)
+'
+}
+
 _agent_start_probe() {  # $1=name：agent start 非零退出后立即探测一次——已注册（not_ready/冷启动/trust 屏）
                         # 返回 0 照旧进入就绪轮询；查询报错（未注册，硬失败）返回 1
   herdr agent get "$1" >/dev/null 2>&1
@@ -386,6 +409,9 @@ launch_herdr_attach() {
       [ -n "$ws_json" ] && ws_id=$(json_get "$ws_json" 'd["result"]["pane"]["workspace_id"]') || ws_id=""
     fi
     [ -n "$ws_id" ] || { echo "[team] 无法解析附着工作区 id：--workspace current + --layout tab 需要 HERDR_WORKSPACE_ID，或锚点 pane 可经 herdr pane get 查询" >&2; exit 2; }
+  else
+    # split 布局：初始状态也记录 HERDR_WORKSPACE_ID（有则记，无则空串，不为此发起 pane get）
+    ws_id="${HERDR_WORKSPACE_ID:-}"
   fi
   preflight_check "$SEG" "$EXEC_N" || return 1
   # 解析出锚点（附着前置确认）后立即写 attached 初始状态（提案第 4 节）：
@@ -609,8 +635,10 @@ case "${1:-}" in
           else
             echo "[team] herdr 工作区 $WS_ID 已不存在，跳过。"
           fi
-          rm -f "$STATE_FILE"
-        fi   # mode 非 owned：本条目不处理（attached stop 由后续条目实现），状态文件保留
+        else
+          _stop_attached   # mode 为 attached：按记录逆序 tab / pane 清理（提案第 5 节）
+        fi
+        rm -f "$STATE_FILE"   # owned 与 attached 两种模式都照旧清理状态文件
       else
         WS_ID=$(herdr workspace list 2>/dev/null | python3 -c '
 import json,sys

@@ -952,6 +952,78 @@ def case_ST_S02_02(tmp):
     assert goal_path.read_bytes() == after1, "③预期 GOAL.md 字节不变（--goal 复用）"
 
 
+def case_UT_S02_18(tmp):
+    """attached 加标签页模式 stop：逆序 tab close，零 pane close、零 workspace close。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2, "next_tab_no": 2},
+                      attach=ATTACH_ENV)
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--workspace", "current", "--layout", "tab", "--exec", "1"])
+    assert r.returncode == 0, f"预期启动 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    log = load_log(tmp)
+    closes = calls_of(log, "tab", "close")
+    assert [a[3] for a in closes] == ["wR:t3", "wR:t2"], \
+        f"预期 tab close 恰 2 次且目标依次逆序为 wR:t3、wR:t2，实得 {[a[3] for a in closes]}"
+    assert calls_of(log, "workspace", "close") == [], "预期无 workspace close"
+    assert calls_of(log, "pane", "close") == [], "预期无 pane close（tab 布局）"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
+def case_ST_S02_01(tmp):
+    """主路径：当前窗口分屏加按角色模型端到端（启动 → stop 完整链路）。"""
+    goal_md = "# 目标\n\nGOAL-CUSTOM\n\n# 约束\n\n无\n\n（x 由 team.sh 写入）\n"
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2},
+                      attach=ATTACH_ENV, goal=goal_md)
+    goal_path = proj / "agent-collab" / "GOAL.md"
+    before = goal_path.read_bytes()
+    r = run_team(proj, env, ["start", "--channel", "herdr", "--workspace", "current",
+                             "--layout", "split", "--arch-model", "A",
+                             "--exec-model", "B,C", "--exec", "2"])
+    assert r.returncode == 0, f"预期启动 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    log = load_log(tmp)
+    # 桩日志编排序列（剔除 status server 可用性探查；规格「桩日志顺序为…」）
+    seq = [(a[1], a[2]) for a in log if a[1:3] != ["status", "server"]]
+    expected_seq = [("agent", "list"),
+                    ("pane", "split"), ("agent", "start"), ("agent", "get"), ("agent", "prompt"),
+                    ("pane", "split"), ("agent", "start"), ("agent", "get"), ("agent", "prompt"),
+                    ("pane", "split"), ("agent", "start"), ("agent", "get"), ("agent", "prompt")]
+    assert seq == expected_seq, f"预期桩日志编排序列 {expected_seq}，实得 {seq}"
+    splits = calls_of(log, "pane", "split")
+    assert [a[3] for a in splits] == ["wR:p1", "wR:p2", "wR:p3"], \
+        f"预期 3 次 pane split 目标依次为锚点与上一个新建 pane，实得 {[a[3] for a in splits]}"
+    starts = agent_start_argv(log)
+    assert [a[a.index("--pane") + 1] for a in starts] == ["wR:p2", "wR:p3", "wR:p4"], \
+        "预期架构师与执行的 --pane 依次为各自新建 pane wR:p2/p3/p4"
+    assert [tuple(a[-3:]) for a in starts] == [("--", "--model", "A"),
+                                               ("--", "--model", "B"),
+                                               ("--", "--model", "C")], \
+        "预期三条 agent start 末尾依次为 -- --model A / B / C"
+    assert calls_of(log, "workspace", "create") == [], "预期全程无 workspace create"
+    assert "（claude · A）" in r.stdout, "预期标准输出含（claude · A）就绪回显"
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    assert state["mode"] == "attached", f"预期状态文件 mode 为 attached，实得 {state.get('mode')!r}"
+    assert state["anchor_pane"] == "wR:p1", \
+        f"预期状态文件 anchor_pane 为 wR:p1，实得 {state.get('anchor_pane')!r}"
+    assert state["panes"] == ["wR:p2", "wR:p3", "wR:p4"], \
+        f"预期状态文件 panes 依次为 wR:p2、wR:p3、wR:p4，实得 {state.get('panes')!r}"
+    agents = state.get("agents") or []
+    assert len(agents) == 3, f"预期状态文件 agents 含 3 项，实得 {len(agents)}"
+    for ag in agents:
+        assert set(ag) >= {"name", "role", "cli", "model", "pane"}, \
+            f"预期 agents 每项 name/role/cli/model/pane 齐全，实得 {sorted(ag)}"
+    assert [ag["model"] for ag in agents] == ["A", "B", "C"], \
+        f"预期 agents 的实际生效模型依次为 A、B、C，实得 {[ag.get('model') for ag in agents]}"
+    assert goal_path.read_bytes() == before, "预期 GOAL.md 字节不变（--goal 省略复用）"
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"预期 stop exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    closes = [a[3] for a in calls_of(load_log(tmp), "pane", "close")]
+    assert closes == ["wR:p4", "wR:p3", "wR:p2"], \
+        f"预期 stop 后 pane close 恰 3 次且逆序为 wR:p4、wR:p3、wR:p2，实得 {closes}"
+    assert calls_of(load_log(tmp), "workspace", "close") == [], "预期无 workspace close"
+    assert not _state_file(proj).exists(), "预期状态文件已删除"
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
@@ -977,6 +1049,8 @@ CASES = [
     ("UT-S02-10", case_UT_S02_10),
     ("UT-S02-22", case_UT_S02_22),
     ("ST-S02-02", case_ST_S02_02),
+    ("UT-S02-18", case_UT_S02_18),
+    ("ST-S02-01", case_ST_S02_01),
 ]
 
 
