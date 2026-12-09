@@ -615,6 +615,66 @@ def case_UT_S02_23(tmp):
     assert not _state_file(proj).exists(), "预期状态文件已删除"
 
 
+def case_UT_S02_24(tmp):
+    """GOAL 复用：--goal 省略不改写并回显提示；无文件 exit 2；显式 --goal 维持覆盖。"""
+    goal_md = "# 目标\n\nGOAL-OLD\n\n# 约束\n\nGOAL-CUSTOM\n\n（x 由 team.sh 写入）\n"
+    proj, env = setup(tmp, cfg={}, goal=goal_md)
+    goal_path = proj / "agent-collab" / "GOAL.md"
+    before = goal_path.read_bytes()
+    r = run_team(proj, env, ["start", "--channel", "manual", "--exec", "1"])
+    assert r.returncode == 0, f"①预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    assert "复用已有 GOAL.md" in r.stdout, "①预期标准输出含「复用已有 GOAL.md」"
+    assert "修改目标请显式 --goal" in r.stdout, "①预期标准输出含「修改目标请显式 --goal」"
+    assert "GOAL-OLD" in r.stdout, "①预期标准输出回显「# 目标」段首行 GOAL-OLD"
+    assert goal_path.read_bytes() == before, "①预期 GOAL.md 字节不变"
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={})
+        r2 = run_team(proj2, env2, ["start", "--channel", "manual", "--exec", "1"])
+        assert r2.returncode == 2, f"②预期 exit 2，实得 {r2.returncode}"
+        assert not (proj2 / "agent-collab" / "GOAL.md").exists(), "②预期不产生 GOAL.md"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+    t3 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj3, env3 = setup(t3, cfg={}, goal=goal_md)
+        r3 = run_team(proj3, env3, ["start", "--goal", "NEW", "--channel", "manual", "--exec", "1"])
+        assert r3.returncode == 0, f"③预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+        content = (proj3 / "agent-collab" / "GOAL.md").read_text(encoding="utf-8")
+        assert "NEW" in content, "③预期 GOAL.md 被覆盖写入且含 NEW"
+    finally:
+        shutil.rmtree(t3, ignore_errors=True)
+
+
+def case_ST_S02_03(tmp):
+    """场景：换前缀重启被拦截，stop 后可重启（同一夹具按序多步）。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    r1 = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                              "--name-prefix", "a", "--exec", "1"])
+    assert r1.returncode == 0, f"①预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    r2 = run_team(proj, env, ["start", "--name-prefix", "b", "--channel", "herdr", "--exec", "1"])
+    assert r2.returncode != 0, f"②预期 exit 非 0，实得 {r2.returncode}；stdout：{r2.stdout!r}"
+    assert "team.sh stop" in r2.stderr, "②预期标准错误含 team.sh stop"
+    log = load_log(tmp)
+    last_al = max(i for i, a in enumerate(log)
+                  if len(a) >= 3 and tuple(a[1:3]) == ("agent", "list"))
+    after = [a for i, a in enumerate(log)
+             if i > last_al and len(a) >= 3 and tuple(a[1:3]) in CREATING_SUBS]
+    assert after == [], "②预期最后一次 agent list 之后的创建类调用为 0"
+    r3 = run_team(proj, env, ["stop"])
+    assert r3.returncode == 0, f"③预期 stop exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+    closes = calls_of(load_log(tmp), "workspace", "close")
+    assert len(closes) == 1, f"③预期 workspace close 恰 1 次，实得 {len(closes)} 次"
+    r4 = run_team(proj, env, ["start", "--name-prefix", "b", "--channel", "herdr", "--exec", "1"])
+    assert r4.returncode == 0, f"④预期 exit 0，实得 {r4.returncode}；stderr：{r4.stderr!r}"
+    starts = agent_start_argv(load_log(tmp))
+    assert [a[3] for a in starts[-2:]] == ["malp-b-arch", "malp-b-exec-1"], \
+        f"④预期 agent start 名字为 malp-b-arch、malp-b-exec-1，实得 {[a[3] for a in starts[-2:]]}"
+    labels = workspace_labels(load_log(tmp))
+    assert len(labels) == 2 and labels[-1] == "malp-proj", \
+        f"④预期工作区 label 仍为 malp-proj（全程共 2 次 create），实得 {labels}"
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
@@ -628,6 +688,8 @@ CASES = [
     ("UT-S02-19", case_UT_S02_19),
     ("UT-S02-21", case_UT_S02_21),
     ("UT-S02-23", case_UT_S02_23),
+    ("UT-S02-24", case_UT_S02_24),
+    ("ST-S02-03", case_ST_S02_03),
 ]
 
 

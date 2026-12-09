@@ -49,8 +49,13 @@ section_prompt() {
   ' "$tpl/onboarding.md"
 }
 
+# GOAL 复用（add-team-model-attach-restart，提案第 7 节）：提取「# 目标」段首行用于回显
+goal_first_line() {
+  awk '/^# 目标/{f=1;next} f && NF {print;exit}' "$COLLAB/GOAL.md"
+}
+
 CLI="claude"; EXEC_N=1; GOAL=""; ARCH_CLI=""; EXEC_CLI=""; CHANNEL="auto"; LAYOUT="tab"
-MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE="new"; PANE=""; NAME_PREFIX=""   # WS_MODE 缺省 new：未传时与显式 new 完全等价
+MODEL=""; ARCH_MODEL=""; EXEC_MODEL=""; WS_MODE="new"; PANE=""; NAME_PREFIX=""; GOAL_EXPLICIT=0   # WS_MODE 缺省 new：未传时与显式 new 完全等价
 valid_cli() { case "$1" in claude|codex|gemini) return 0 ;; *) return 1 ;; esac; }
 # 模型取值校验（add-team-model-attach-restart）：非空、不含空白字符、不以 - 开头；不做模型名枚举
 valid_model() {
@@ -336,7 +341,7 @@ case "${1:-}" in
     CMD_TEMPLATE=""
     while [ $# -gt 0 ]; do
       case "$1" in
-        --goal) GOAL="${2:-}"; [ -n "$GOAL" ] || usage; shift 2 ;;
+        --goal) GOAL="${2:-}"; [ -n "$GOAL" ] || usage; GOAL_EXPLICIT=1; shift 2 ;;
         --exec) EXEC_N="${2:-}"; case "$EXEC_N" in ''|*[!0-9]*|0) usage;; esac; shift 2 ;;
         --architect) [ -n "${2:-}" ] || usage; shift 2 ;;   # 保留参数兼容，仅展示用
         --cli) CLI="${2:-}"; valid_cli "$CLI" || usage; shift 2 ;;
@@ -354,7 +359,6 @@ case "${1:-}" in
         *) usage ;;
       esac
     done
-    [ -n "$GOAL" ] || usage
     [ "$LAYOUT" = split ] && [ "$CHANNEL" = manual ] && { echo "[team] --layout split 仅 herdr 信道适用（manual 无窗口概念）" >&2; exit 2; }
     # —— 新参数校验（add-team-model-attach-restart）：全部先于写 GOAL.md、写状态文件
     #    与任何有副作用的 herdr 调用；校验失败一律走既有 usage（exit 2）。
@@ -395,9 +399,16 @@ case "${1:-}" in
     EXEC_PROMPT="$(section_prompt "$TPL" "执行")"
     [ -n "$ARCH_PROMPT" ] && [ -n "$EXEC_PROMPT" ] || { echo "team.sh: onboarding.md 缺架构/执行上岗词小节" >&2; exit 2; }
 
-    # ① 目标落盘（幂等覆盖——同一团队同一次 start 的唯一目标）
-    printf '# 目标\n\n%s\n\n# 约束\n\n无\n\n（%s 由 team.sh 写入）\n' "$GOAL" "$(date -u +%FT%TZ)" > "$COLLAB/GOAL.md"
-    echo "[team] 目标已落盘：$COLLAB/GOAL.md"
+    # ① 目标落盘（add-team-model-attach-restart：--goal 可省略——显式 --goal 维持整文件覆盖写入；
+    #    省略且已有 GOAL.md 则复用不改写，回显「# 目标」段首行并提示；省略且文件不存在则 usage）
+    if [ "$GOAL_EXPLICIT" = 1 ]; then
+      printf '# 目标\n\n%s\n\n# 约束\n\n无\n\n（%s 由 team.sh 写入）\n' "$GOAL" "$(date -u +%FT%TZ)" > "$COLLAB/GOAL.md"
+      echo "[team] 目标已落盘：$COLLAB/GOAL.md"
+    elif [ -f "$COLLAB/GOAL.md" ]; then
+      echo "[team] 复用已有 GOAL.md（$(goal_first_line)）；修改目标请显式 --goal"
+    else
+      usage
+    fi
 
     # ② 拉起信道：缺省 auto（两跳降级链）；显式 --channel 只走该信道，失败即报错不静默降级
     if [ "$CHANNEL" = "auto" ]; then
@@ -450,6 +461,12 @@ except Exception:
         if [ -n "${WS_ID:-}" ]; then
           herdr workspace close "$WS_ID" >/dev/null 2>&1 && echo "[team] herdr 工作区 $WS_ID 已关闭。"
         fi
+      fi
+    else
+      # herdr 不可用（未安装或 server 未 running）：工作区关闭跳过，仍须清理状态文件（提案第 5 节）
+      if [ -f "$STATE_FILE" ]; then
+        echo "[team] herdr 不可用，仅清理状态文件"
+        rm -f "$STATE_FILE"
       fi
     fi
     bash "$COLLAB/scripts/watch.sh" stop >/dev/null 2>&1 || true
