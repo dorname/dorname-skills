@@ -61,7 +61,7 @@
 
 | ID | 描述 | 来源 | 前置条件 | 输入 | 预期输出 |
 |----|------|------|---------|------|---------|
-| UT-S02-07 | 附着加分屏的调用序列与锚点保护 | 详细设计第 3 节 | 附着环境；桩 `next_pane_no` 为 2 | `T start --goal G --channel herdr --workspace current --layout split --exec 2` | exit 0；无 `workspace create`；`pane split` 恰 2 次：第 1 次目标 `wR:p1`，第 2 次目标为第 1 次返回的 `wR:p2`；两次均含 `--direction down` 与 `--no-focus`；架构师 `--pane wR:p2`，执行依次 `wR:p3`、`wR:p4`；`wR:p1` 从未出现在任何 `--pane` |
+| UT-S02-07 | 附着加分屏的调用序列与锚点保护 | 详细设计第 3 节 | 附着环境；桩 `next_pane_no` 为 2 | `T start --goal G --channel herdr --workspace current --layout split --exec 2` | exit 0；无 `workspace create`；`pane split` 恰 3 次（架构师 1 格加执行 2 格）：第 1 次目标 `wR:p1`，第 2 次目标为第 1 次返回的 `wR:p2`，第 3 次目标为第 2 次返回的 `wR:p3`；三次均含 `--direction down` 与 `--no-focus`；架构师 `--pane wR:p2`，执行依次 `wR:p3`、`wR:p4`；`wR:p1` 从未出现在任何 `--pane` |
 | UT-S02-08 | 附着加标签页布局 | 详细设计第 3 节 | 附着环境；桩 `next_pane_no` 为 2、`next_tab_no` 为 2 | `T start --goal G --channel herdr --workspace current --layout tab --exec 1` | exit 0；无 `workspace create`、无 `pane split`；`tab create` 恰 2 次且均含 `--workspace wR` 与 `--no-focus`；架构师与执行的 `--pane` 分别为两次返回的 root pane `wR:p2`、`wR:p3`；状态文件 `tabs` 依次为 `wR:t2`、`wR:t3` |
 | UT-S02-09 | 锚点解析顺序与拒绝回落 | 详细设计第 1 节、第 3 节 | 桩 `server` 为 `running` | ① 无 `HERDR_*`、无 `--pane`：`T start --goal G --channel herdr --workspace current --layout split --exec 1`；② 另起夹具：仅 `HERDR_PANE_ID=wR:p1`（无 `HERDR_ENV`），同命令；③ 另起夹具：无 `HERDR_*`，加 `--pane wX:p9` | ① 与 ② 均 exit 2，标准错误含 `--pane` 或 `--workspace new`，桩日志无创建类调用；③ exit 0，第 1 次 `pane split` 的目标为 `wX:p9` |
 | UT-S02-10 | 附着加标签页的工作区解析 | 详细设计第 1 节、第 3 节 | 仅注入 `HERDR_ENV=1`、`HERDR_PANE_ID=wQ:p3`（无 `HERDR_WORKSPACE_ID`）；桩 `pane_workspace` 为 `{"wQ:p3": "wQ"}` | ① `T start --goal G --channel herdr --workspace current --layout tab --exec 1`；② 另起夹具，桩 `fail` 为 `{"pane get": 1}`，同命令 | ① exit 0；日志中 `pane get wQ:p3` 先于 `tab create --workspace wQ`；② exit 2，无 `tab create`、无 `agent start` |
@@ -81,10 +81,10 @@
 
 | ID | 描述 | 来源 | 前置条件 | 输入 | 预期输出 |
 |----|------|------|---------|------|---------|
-| UT-S02-17 | attached 模式 stop 只关自建 pane | 详细设计第 5 节 | 附着环境；桩 `next_pane_no` 为 2；已执行 UT-S02-07 的启动命令 | `T stop` | `pane close` 恰 2 次，目标依次为 `wR:p3`、`wR:p2`（逆序）；无 `workspace close`；无任何以 `wR:p1` 为目标的关闭；状态文件已删除 |
+| UT-S02-17 | attached 模式 stop 只关自建 pane | 详细设计第 5 节 | 附着环境；桩 `next_pane_no` 为 2；已执行 UT-S02-07 的启动命令 | `T stop` | `pane close` 恰 3 次，目标依次为 `wR:p4`、`wR:p3`、`wR:p2`（逆序）；无 `workspace close`；无任何以 `wR:p1` 为目标的关闭；状态文件已删除 |
 | UT-S02-18 | attached 加标签页模式 stop | 详细设计第 5 节 | 附着环境；已执行 UT-S02-08 的启动命令 | `T stop` | `tab close` 恰 2 次，目标依次为 `wR:t3`、`wR:t2`；无 `workspace close`、无 `pane close`；状态文件已删除 |
 | UT-S02-19 | owned 模式启动与 stop（现状回归） | 详细设计第 3 节、第 5 节 | 桩 `server` 为 `running`；无附着参数 | ① `T start --goal G --channel herdr --exec 1`；② `T stop` | ① `workspace create` 恰 1 次且含 `--label malp-proj`；状态文件 `mode` 为 `owned`、`workspace_id` 等于返回值、`anchor_pane` 缺省或为空、`agents` 含 2 项；② `workspace close` 恰 1 次且目标为该 `workspace_id`；状态文件已删除 |
-| UT-S02-20 | stop 对已失效 pane 的容错 | 详细设计第 5 节 | 附着环境；桩 `next_pane_no` 为 2；完成一次 attached 分屏启动（`--exec 2`）后，桩 `fail` 为 `{"pane close": 1}` | `T stop` | exit 0；`pane close` 共 2 次（其余 pane 仍被关闭）；标准输出或标准错误含跳过提示；状态文件已删除 |
+| UT-S02-20 | stop 对已失效 pane 的容错 | 详细设计第 5 节 | 附着环境；桩 `next_pane_no` 为 2；完成一次 attached 分屏启动（`--exec 2`）后，桩 `fail` 为 `{"pane close": 1}` | `T stop` | exit 0；`pane close` 共 3 次（首个失败后其余 pane 仍逐个尝试关闭）；标准输出或标准错误含跳过提示；状态文件已删除 |
 | UT-S02-21 | 无状态文件时 stop 回退按 label 查找 | 详细设计第 5 节 | 无状态文件 | ① 桩 `workspaces` 为 `[{"workspace_id": "w9", "label": "malp-proj"}]`，`T stop`；② 另起夹具，桩无匹配工作区，`T stop` | ① `workspace close w9` 恰 1 次；② 无 `workspace close`，exit 0 |
 | UT-S02-22 | attached 模式失败回滚 | 详细设计第 5 节 | 附着环境；桩 `next_pane_no` 为 2、`fail` 为 `{"agent start": 2}` | `T start --goal G --channel herdr --workspace current --layout split --exec 2` | exit 非 0；失败前已创建的 pane 均被 `pane close`（至少含 `wR:p2`）；无 `workspace close`；无以 `wR:p1` 为目标的关闭；状态文件已删除 |
 | UT-S02-23 | owned 模式失败回滚（现状回归） | 详细设计第 5 节 | 桩 `fail` 为 `{"agent prompt": 2}` | `T start --goal G --channel herdr --exec 1` | exit 非 0；`workspace close` 恰 1 次且目标为本次创建的工作区；状态文件已删除 |
