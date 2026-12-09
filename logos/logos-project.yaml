@@ -19,13 +19,15 @@ resource_index:
   - path: skills/_template/SKILL.md
     desc: _template Skill 模板，新增 skill 时复制使用。
   - path: skills/multiagent-loop-protocol/SKILL.md
-    desc: MALP 多智能体循环协议（malp/v1）skill。在目标项目让多个 CLI agent（Claude/Codex/Gemini 等）按监督-执行两层协作时使用；init 铺设协议资产到 agent-collab/。触发词：多 agent 协作 / multi-agent loop / MALP / agent collaboration protocol。
+    desc: MALP 多智能体循环协议（malp/v1）skill。在目标项目让多个 CLI agent（Claude/Codex/Gemini 等）按监督-执行两层协作时使用；init 铺设协议资产到 agent-collab/；team.sh 支持按角色模型、附着当前窗口、项目级命名与安全重启拉起团队。触发词：多 agent 协作 / multi-agent loop / MALP / agent collaboration protocol。
   - path: skills/multiagent-loop-protocol/templates/OWNERS.md
     desc: MALP init 铺设用主审登记模板（R7 单主审）：主审域单行追加格式与交接约定。
   - path: skills/multiagent-loop-protocol/templates/NOTIFY.md
     desc: MALP init 铺设用通知板模板（运行态不进版本库）：执行上岗心跳行与监督告警行格式。
   - path: logos/resources/test/core-S02-test-cases.md
     desc: S02 team.sh 拉起能力测试用例（按角色模型 / 附着当前窗口 / 安全重启）。涉及 UT-S02（单元测试）与 ST-S02（场景测试）的实现与验收时必读；执行命令 python3 scripts/test_team_launch.py。
+  - path: scripts/test_team_launch.py
+    desc: S02 team.sh 拉起能力回归脚本（纯 Python 标准库）：系统临时目录内 fake 项目夹具 + fake herdr 桩，覆盖 UT-S02/ST-S02 用例并按用例 ID 合并写入 OpenLogos reporter（logos/resources/verify/test-results.jsonl）。执行命令 python3 scripts/test_team_launch.py。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案
