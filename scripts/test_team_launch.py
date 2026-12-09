@@ -14,6 +14,7 @@ logos/resources/verify/test-results.jsonl（scenario=S02，保留其他脚本的
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -299,11 +300,19 @@ def make_env(tmp, bindir, attach=None):
     return env
 
 
-def setup(tmp, name="proj", cfg=None, attach=None):
-    """一键搭建夹具，返回 (假项目路径, 子进程环境)。"""
+def setup(tmp, name="proj", cfg=None, attach=None, goal=None, state=None):
+    """一键搭建夹具，返回 (假项目路径, 子进程环境)。
+
+    goal：预置 agent-collab/GOAL.md 内容；state：预置 agent-collab/.team-state.json
+    （dict，按提案第 4 节 schema 构造）。"""
     bindir = make_stub(tmp)
     proj = make_project(tmp, name)
     write_cfg(tmp, cfg or {})
+    if goal is not None:
+        (proj / "agent-collab" / "GOAL.md").write_text(goal, encoding="utf-8")
+    if state is not None:
+        (proj / "agent-collab" / ".team-state.json").write_text(
+            json.dumps(state, ensure_ascii=False), encoding="utf-8")
     return proj, make_env(tmp, bindir, attach)
 
 
@@ -344,6 +353,23 @@ def calls_of(log, *sub):
 
 def agent_start_argv(log):
     return calls_of(log, "agent", "start")
+
+
+def agent_names(log):
+    """桩日志中每次 agent start 登记的名字（herdr agent start <名> … 的 argv[3]）。"""
+    return [a[3] for a in agent_start_argv(log)]
+
+
+def workspace_labels(log):
+    """workspace create 调用的 --label 参数值列表。"""
+    out = []
+    for a in calls_of(log, "workspace", "create"):
+        out.append(a[a.index("--label") + 1])
+    return out
+
+
+# herdr agent 名命名规则（提案第 6 节）
+HERDR_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
 # ———————— 用例（每条用例一个函数、对应一个用例 ID） ————————
@@ -394,10 +420,156 @@ def case_UT_S02_26(tmp):
     assert creating_calls(load_log(tmp)) == [], "预期桩日志无创建类调用，实际出现"
 
 
+def _state_file(proj):
+    return proj / "agent-collab" / ".team-state.json"
+
+
+def case_UT_S02_11(tmp):
+    """项目级命名派生与净化：三个目录名的项目段派生、截断与最终名字校验。"""
+    cases = [
+        ("Dorname.Skills",
+         ["malp-dorname-skills-arch", "malp-dorname-skills-exec-1", "malp-dorname-skills-exec-2"]),
+        ("2026proj",
+         ["malp-p2026proj-arch", "malp-p2026proj-exec-1", "malp-p2026proj-exec-2"]),
+        ("abcdefghijklmnopqrstuvwxyz0123",
+         ["malp-abcdefghijklmnopqr-arch", "malp-abcdefghijklmnopqr-exec-1",
+          "malp-abcdefghijklmnopqr-exec-2"]),
+    ]
+    for dirname, expected in cases:
+        t = Path(tempfile.mkdtemp(prefix="team-launch-"))
+        try:
+            proj, env = setup(t, name=dirname, cfg={"server": "running"})
+            r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "2"])
+            assert r.returncode == 0, \
+                f"预期 exit 0，实得 {r.returncode}（目录 {dirname}）；stderr：{r.stderr!r}"
+            names = agent_names(load_log(t))
+            assert names == expected, \
+                f"预期 agent start 名字依次为 {expected}，实得 {names}（目录 {dirname}）"
+            for n in names:
+                assert HERDR_NAME_RE.match(n), \
+                    f"预期名字 {n} 匹配 ^[a-z][a-z0-9_-]{{0,31}}$（目录 {dirname}）"
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+
+
+def case_UT_S02_12(tmp):
+    """--name-prefix 覆盖命名与净化判空（空串取 proj 之前判定）、工作区 label 不随前缀。"""
+    proj, env = setup(tmp, cfg={"server": "running"})
+    # ① 前缀覆盖：名字用净化后的前缀段，工作区 label 仍为 malp-proj
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--name-prefix", "My_Team", "--exec", "1"])
+    assert r.returncode == 0, f"预期 exit 0，实得 {r.returncode}；stderr：{r.stderr!r}"
+    names = agent_names(load_log(tmp))
+    assert names == ["malp-my_team-arch", "malp-my_team-exec-1"], \
+        f"预期名字依次为 malp-my_team-arch、malp-my_team-exec-1，实得 {names}"
+    assert workspace_labels(load_log(tmp)) == ["malp-proj"], \
+        "预期工作区 label 仍为 malp-proj（不随 --name-prefix 变化）"
+    # ② 前缀净化后为空：exit 2、无创建类调用
+    t2 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj2, env2 = setup(t2, cfg={"server": "running"})
+        r2 = run_team(proj2, env2, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--name-prefix", "***", "--exec", "1"])
+        assert r2.returncode == 2, f"预期 exit 2，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+        assert creating_calls(load_log(t2)) == [], "预期桩日志无创建类调用（前缀净化后为空）"
+    finally:
+        shutil.rmtree(t2, ignore_errors=True)
+    # ③ 首字符非字母的前缀前置 p
+    t3 = Path(tempfile.mkdtemp(prefix="team-launch-"))
+    try:
+        proj3, env3 = setup(t3, cfg={"server": "running"})
+        r3 = run_team(proj3, env3, ["start", "--goal", "G", "--channel", "herdr",
+                                    "--name-prefix", "9x", "--exec", "1"])
+        assert r3.returncode == 0, f"预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+        assert agent_names(load_log(t3)) == ["malp-p9x-arch", "malp-p9x-exec-1"], \
+            f"预期名字为 malp-p9x-arch、malp-p9x-exec-1，实得 {agent_names(load_log(t3))}"
+    finally:
+        shutil.rmtree(t3, ignore_errors=True)
+
+
+def case_UT_S02_13(tmp):
+    """撞名规则 2：目标名被其他团队占用——列出占用者与 pane，提示换前缀，无创建类调用。"""
+    proj, env = setup(tmp, cfg={"server": "running",
+                                "live_agents": [{"name": "malp-proj-arch", "pane": "wT:p1"}]})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    assert "malp-proj-arch" in r.stderr, "预期标准错误含占用者名 malp-proj-arch"
+    assert "wT:p1" in r.stderr, "预期标准错误含占用 pane wT:p1"
+    assert "--name-prefix" in r.stderr, "预期标准错误含 --name-prefix 提示"
+    assert creating_calls(load_log(tmp)) == [], "预期桩日志无创建类调用"
+
+
+def case_UT_S02_14(tmp):
+    """撞名规则 1：本仓库团队仍在运行（不比较目标名，换前缀同样拦截）。"""
+    state = {
+        "malp": "malp/v1", "mode": "attached", "project": "proj",
+        "workspace_id": None, "anchor_pane": "wR:p1",
+        "panes": ["wR:p2"], "tabs": [],
+        "agents": [{"name": "malp-proj-arch", "role": "arch", "cli": "claude",
+                    "model": None, "pane": "wR:p2"}],
+        "started_at": "2026-12-09T00:00:00Z",
+    }
+    proj, env = setup(tmp, cfg={"server": "running",
+                                "live_agents": [{"name": "malp-proj-arch", "pane": "wR:p2"}]},
+                      state=state)
+    state_path = _state_file(proj)
+    before = state_path.read_bytes()
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                             "--name-prefix", "other", "--exec", "1"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    assert "malp-proj-arch" in r.stderr, "预期标准错误含状态文件记录的存活 agent 名"
+    assert "wR:p2" in r.stderr, "预期标准错误含该 agent 的 pane"
+    assert "team.sh stop" in r.stderr, "预期标准错误含 team.sh stop 提示"
+    assert creating_calls(load_log(tmp)) == [], "预期桩日志无创建类调用"
+    assert state_path.read_bytes() == before, "预期状态文件字节不变"
+
+
+def case_UT_S02_15(tmp):
+    """撞名规则 3：过期状态拒绝启动——列出残留 pane，提示先 stop，不自动关闭。"""
+    state = {
+        "malp": "malp/v1", "mode": "attached", "project": "proj",
+        "workspace_id": None, "anchor_pane": "wR:p1",
+        "panes": ["wR:p2", "wR:p3"], "tabs": [],
+        "agents": [
+            {"name": "malp-proj-arch", "role": "arch", "cli": "claude",
+             "model": None, "pane": "wR:p2"},
+            {"name": "malp-proj-exec-1", "role": "exec", "cli": "claude",
+             "model": None, "pane": "wR:p3"},
+        ],
+        "started_at": "2026-12-09T00:00:00Z",
+    }
+    proj, env = setup(tmp, cfg={"server": "running", "live_agents": []}, state=state)
+    state_path = _state_file(proj)
+    before = state_path.read_bytes()
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    assert "wR:p2" in r.stderr, "预期标准错误列出残留 pane wR:p2"
+    assert "wR:p3" in r.stderr, "预期标准错误列出残留 pane wR:p3"
+    assert "team.sh stop" in r.stderr, "预期标准错误含 team.sh stop 提示"
+    log = load_log(tmp)
+    assert creating_calls(log) == [], "预期桩日志无创建类调用"
+    assert calls_of(log, "pane", "close") == [], "预期桩日志无 pane close（不自动关闭残留）"
+    assert state_path.read_bytes() == before, "预期状态文件字节不变"
+
+
+def case_UT_S02_16(tmp):
+    """撞名规则 4：取存活名单失败时保守退出，无创建类调用。"""
+    proj, env = setup(tmp, cfg={"server": "running", "fail": {"agent list": 1}})
+    r = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r.returncode != 0, f"预期 exit 非 0，实得 {r.returncode}；stdout：{r.stdout!r}"
+    assert creating_calls(load_log(tmp)) == [], "预期桩日志无创建类调用"
+
+
 CASES = [
     ("UT-S02-04", case_UT_S02_04),
     ("UT-S02-25", case_UT_S02_25),
     ("UT-S02-26", case_UT_S02_26),
+    ("UT-S02-11", case_UT_S02_11),
+    ("UT-S02-12", case_UT_S02_12),
+    ("UT-S02-13", case_UT_S02_13),
+    ("UT-S02-14", case_UT_S02_14),
+    ("UT-S02-15", case_UT_S02_15),
+    ("UT-S02-16", case_UT_S02_16),
 ]
 
 

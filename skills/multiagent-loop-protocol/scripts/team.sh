@@ -67,6 +67,77 @@ s = re.sub(r"[^a-z0-9_-]", "-", s)
 s = re.sub(r"-+", "-", s).strip("-")
 print(s, end="")'
 }
+# 项目段派生（add-team-model-attach-restart）：净化 → 空串取回退值（仅目录名场景取 proj；
+# --name-prefix 净化后为空已在参数校验阶段 exit 2）→ 首字符非字母前置 p → 截断 18 字符 →
+# 截断后以 - 结尾则去掉（测试规格「零」节约定补充）
+derive_seg() {  # $1=原始名  $2=空串回退值 → 输出项目段
+  local s
+  s="$(sanitize_seg "$1")"
+  [ -n "$s" ] || s="$2"
+  case "$s" in [a-z]*) ;; *) s="p$s" ;; esac
+  s="${s:0:18}"
+  printf '%s' "${s%-}"
+}
+# 启动前撞名检查（add-team-model-attach-restart，提案第 6 节规则 1～4）：herdr 信道专用，
+# 先于 owned 工作区创建与任何 pane / tab 创建，命中即止 exit 非 0，不留下任何新建资源、
+# 不改写状态文件。规则 4：取存活名单失败或无法解析 → 保守报错退出；规则 1：状态文件记录的
+# 任一 agent 仍在存活名单 → 提示先 team.sh stop（不比较目标名，换前缀的重启同样命中）；
+# 规则 2：任一目标名在存活名单 → 列出占用者并提示换前缀；规则 3：状态文件存在但记录的
+# agent 均已不存活 → 列出残留 pane / tab 并提示先 stop 清理，不自动关闭、不覆盖状态文件。
+preflight_check() {  # $1=SEG（项目段）  $2=EXEC_N
+  local list_json targets i
+  list_json=$(herdr agent list 2>/dev/null) \
+    || { echo "[team] 无法读取 herdr 存活名单，保守退出（不盲目启动）" >&2; return 1; }
+  targets="malp-$1-arch"
+  i=1
+  while [ "$i" -le "$2" ]; do
+    targets="$targets malp-$1-exec-$i"
+    i=$((i + 1))
+  done
+  LIST_JSON="$list_json" TARGETS="$targets" STATE_FILE="$COLLAB/.team-state.json" python3 -c '
+import json, os, sys
+
+def die(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+
+try:
+    live_rows = [(str(a.get("name", "")), str(a.get("pane_id", "")))
+                 for a in json.loads(os.environ["LIST_JSON"])["result"]["agents"]]
+except Exception:
+    die("[team] herdr 存活名单无法解析，保守退出（不盲目启动）")   # 规则 4
+live_names = {n for n, _ in live_rows}
+pane_of = {n: p for n, p in live_rows}
+
+state = None
+if os.path.isfile(os.environ["STATE_FILE"]):
+    try:
+        with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+            state = json.load(f)
+    except Exception:
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+
+if state is not None:
+    rec = [(str(a.get("name", "")), str(a.get("pane", ""))) for a in (state.get("agents") or [])]
+    alive = [(n, p) for n, p in rec if n in live_names]
+    if alive:   # 规则 1：列出状态文件记录的存活 agent 名与 pane；owned 另附工作区 id
+        detail = "、".join("%s（pane %s）" % (n, p) for n, p in alive)
+        extra = "，工作区 %s" % state.get("workspace_id") if state.get("mode") == "owned" else ""
+        die("[team] 本仓库团队仍在运行：%s%s——请先 team.sh stop 再重启" % (detail, extra))
+
+hit = [(t, pane_of[t]) for t in os.environ["TARGETS"].split() if t in pane_of]
+if hit:   # 规则 2：目标名被其他存活 agent 占用
+    detail = "、".join("%s（pane %s）" % (n, p) for n, p in hit)
+    die("[team] 目标名已被其他存活 agent 占用：%s——请用 --name-prefix 换前缀后重试" % detail)
+
+if state is not None:   # 规则 3：状态文件存在且记录的 agent 均已不存活 → 拒绝启动
+    leftover = [str(x) for x in (state.get("panes") or []) + (state.get("tabs") or [])]
+    detail = "、".join(leftover) if leftover else "无 pane / tab 记录"
+    die("[team] 状态文件记录的团队均已不在线（残留：%s）——请先 team.sh stop 清理后再启动" % detail)
+' || return 1
+}
 usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍能正确 exit 2
   echo >&2 "用法：team.sh start --goal \"<目标>\" [--exec N] [--cli claude|codex|gemini]"
   echo >&2 "                    [--arch-cli <cli>] [--exec-cli <cli[,cli...]>]"
@@ -154,17 +225,18 @@ exec_pane() {  # $1=workspace_id  $2=承载 pane（tab 布局传 root_pane）  $
 
 launch_herdr() {
   local ws_json ws_id="" root_pane pane_id carry i
+  preflight_check "$SEG" "$EXEC_N" || return 1   # 撞名检查：先于工作区创建与任何 pane / tab 创建
   ws_json=$(herdr workspace create --label "malp-${DIR##*/}" --cwd "$DIR" --no-focus 2>/dev/null) || { echo "[team] herdr workspace 创建失败" >&2; return 1; }
   ws_id=$(json_get "$ws_json" 'd["result"]["workspace"]["workspace_id"]') || { _herdr_fail; return 1; }
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
   echo "[team] herdr 工作区已建：$ws_id（label malp-${DIR##*/}，布局 $LAYOUT，隔离于现有工作区）"
-  start_herdr_agent malp-arch "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" || return 1
+  start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" || return 1
   i=1
   carry="$root_pane"   # split 布局链式分屏：每个执行 pane 从上一个 pane 下分（高度均匀）；tab 布局不用
   while [ "$i" -le "$EXEC_N" ]; do
     pane_id=$(exec_pane "$ws_id" "$carry" "$i") || return 1
     carry="$pane_id"
-    start_herdr_agent "malp-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" || return 1
+    start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" || return 1
     i=$((i + 1))
   done
   echo "[team] 团队就绪（herdr 工作区 $ws_id）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
@@ -231,6 +303,13 @@ case "${1:-}" in
     if [ -n "$PANE" ] && [ "$WS_MODE" = new ]; then usage; fi                        # --pane 与 --workspace new 同时出现
     if [ "$WS_MODE" = current ] && [ "$CHANNEL" = manual ]; then usage; fi           # 附着与显式手动清单互斥（manual 只能显式传入）
     if [ -n "$NAME_PREFIX" ] && [ -z "$(sanitize_seg "$NAME_PREFIX")" ]; then usage; fi   # 净化后为空
+    # 项目级命名（add-team-model-attach-restart）：agent 名 malp-<项目段>-arch / malp-<项目段>-exec-<N>；
+    # 项目段取 --name-prefix 或仓库根目录名净化派生；工作区 label 维持 malp-<原始目录名>，不随前缀变化
+    if [ -n "$NAME_PREFIX" ]; then
+      SEG="$(derive_seg "$NAME_PREFIX" "")"
+    else
+      SEG="$(derive_seg "${DIR##*/}" "proj")"
+    fi
     EXEC_CLIS=()
     if [ -n "$EXEC_CLI" ]; then
       IFS=',' read -r -a EXEC_CLIS <<< "$EXEC_CLI"
