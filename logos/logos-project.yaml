@@ -27,7 +27,7 @@ resource_index:
   - path: logos/resources/test/core-S02-test-cases.md
     desc: S02 team.sh 拉起能力测试用例（按角色模型 / 附着当前窗口 / 安全重启）。涉及 UT-S02（单元测试）与 ST-S02（场景测试）的实现与验收时必读；执行命令 python3 scripts/test_team_launch.py。
   - path: scripts/test_team_launch.py
-    desc: S02 team.sh 拉起能力回归脚本（纯 Python 标准库）：系统临时目录内 fake 项目夹具 + fake herdr 桩，覆盖 UT-S02/ST-S02 用例并按用例 ID 合并写入 OpenLogos reporter（logos/resources/verify/test-results.jsonl）。执行命令 python3 scripts/test_team_launch.py。
+    desc: S02 team.sh 拉起能力回归脚本（纯 Python 标准库）：系统临时目录内 fake 项目夹具 + fake herdr 桩，覆盖 UT-S02-01～26 与 ST-S02-01～03（ST-S02-04 为人工冒烟，不由脚本执行）并按用例 ID 合并写入 OpenLogos reporter（logos/resources/verify/test-results.jsonl）。执行命令 python3 scripts/test_team_launch.py。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案
