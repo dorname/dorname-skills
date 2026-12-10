@@ -4,7 +4,7 @@ project:
   methodology: OpenLogos
 tech_stack: {}
 scenario_counter:
-  next_id: 3
+  next_id: 4
 modules:
   - id: core
     name: Skills 资产管理
@@ -28,6 +28,14 @@ resource_index:
     desc: S02 team.sh 拉起能力测试用例（按角色模型 / 附着当前窗口 / 安全重启）。涉及 UT-S02（单元测试）与 ST-S02（场景测试）的实现与验收时必读；执行命令 python3 scripts/test_team_launch.py。
   - path: scripts/test_team_launch.py
     desc: S02 team.sh 拉起能力回归脚本（纯 Python 标准库）：系统临时目录内 fake 项目夹具 + fake herdr 桩，覆盖 UT-S02-01～26 与 ST-S02-01～03（ST-S02-04 为人工冒烟，不由脚本执行）并按用例 ID 合并写入 OpenLogos reporter（logos/resources/verify/test-results.jsonl）。执行命令 python3 scripts/test_team_launch.py。
+  - path: logos/resources/test/core-S03-test-cases.md
+    desc: S03 sync.sh 注入段同步测试用例（按已知版本逐行替换、未识别不写、退出码 3）。涉及 UT-S03（单元测试）与 ST-S03（场景测试）的实现与验收时必读；执行命令 python3 scripts/test_sync_injection.py。
+  - path: scripts/test_sync_injection.py
+    desc: S03 sync.sh 注入段同步回归脚本（纯 Python 标准库）：系统临时目录内假项目夹具，覆盖 UT-S03-01～24 与 ST-S03-01～03（ST-S03-04 为真实项目人工冒烟），断言以字节比较为准；经共享 runner scripts/openlogos_reporter.py 按用例 ID 合并写入结果文件。执行命令 python3 scripts/test_sync_injection.py。
+  - path: scripts/openlogos_reporter.py
+    desc: 回归脚本共用的 OpenLogos runner 与 reporter：按用例列表逐条执行、逐条打印、按用例 ID 合并写入 logos/resources/verify/test-results.jsonl 并返回退出码。
+  - path: skills/multiagent-loop-protocol/templates/injection-history.json
+    desc: MALP 注入段历史版本登记表：sync.sh 按它与当前注入段逐行匹配来决定替换范围；注入段改版时须把上一版追加进来（内容从 git 历史提取，不手抄）。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案
