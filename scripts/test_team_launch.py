@@ -19,14 +19,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TEAM_SH_SRC = ROOT / "skills" / "multiagent-loop-protocol" / "scripts" / "team.sh"
 ONBOARDING_SRC = ROOT / "skills" / "multiagent-loop-protocol" / "templates" / "onboarding.md"
-RESULT_PATH = ROOT / "logos" / "resources" / "verify" / "test-results.jsonl"
 SCENARIO = "S02"
 
 # 「创建类调用」四类（测试规格「零、测试夹具与约定」）
@@ -1114,62 +1111,14 @@ CASES = [
 ]
 
 
-# ———————— OpenLogos reporter（沿用 lint_skills.py 先例；按用例 ID 合并写入） ————————
+# ———————— 收尾：逐条执行与结果上报交给共享 runner（scripts/openlogos_reporter.py） ————————
 
-def now():
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def write_report(results):
-    """运行结束时一次性合并：读现有文件 → 剔除自身 ID 的旧记录 → 追加本次记录 →
-    原地覆写，保留其他脚本的记录。"""
-    RESULT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ours = {r["id"] for r in results}
-    kept = []
-    if RESULT_PATH.exists():
-        for line in RESULT_PATH.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            try:
-                rec = json.loads(line)
-            except ValueError:
-                kept.append(line)   # 损坏行原样保留
-                continue
-            if rec.get("id") not in ours:
-                kept.append(line)
-    with RESULT_PATH.open("w", encoding="utf-8") as f:
-        for line in kept:
-            f.write(line + "\n")
-        for r in results:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
+from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
 
 def main():
-    results = []
-    any_fail = False
-    for case_id, fn in CASES:
-        tmp = Path(tempfile.mkdtemp(prefix="team-launch-"))
-        started = time.monotonic()
-        err = None
-        try:
-            fn(tmp)
-        except AssertionError as e:
-            err = str(e)
-        except Exception as e:   # 意外异常同样按用例失败上报，不让 runner 中断
-            err = f"{type(e).__name__}: {e}"
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-        rec = {"id": case_id, "scenario": SCENARIO, "status": "pass" if err is None else "fail",
-               "duration_ms": round((time.monotonic() - started) * 1000), "timestamp": now()}
-        if err is not None:
-            rec["error"] = err
-        results.append(rec)
-        mark = "✓" if err is None else "✗"
-        print(f"{mark} {case_id}" + (f" — {err}" if err else ""))
-        any_fail = any_fail or err is not None
-    write_report(results)
-    print(f"回归 {len(CASES)} 条用例，结果已合并写入 {RESULT_PATH.relative_to(ROOT)}")
-    return 1 if any_fail else 0
+    return run_cases(CASES, SCENARIO, tmp_prefix="team-launch-")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,57 @@
+{
+  "malp": "malp/v1",
+  "versions": [
+    {
+      "version": "v0",
+      "source_commit": "d6b92ab",
+      "note": "7 条，只有起始标记（add-agent-collab-skill 起）",
+      "lines": [
+        "## 多智能体循环协议（MALP，malp/v1）",
+        "",
+        "本仓库启用 MALP 多 agent 协作协议，完整资产在 `agent-collab/`。上岗必读：",
+        "",
+        "1. 每轮任务开始前，读 `agent-collab/TASKS.md` 的「进行中」区。",
+        "2. 取任务：**唤醒指派的条目号优先**；未被指派则取「最小编号、无 CLAIM、无未消解",
+        "   ACK」的条目；**先落 CLAIM 再动手**（`python3 agent-collab/scripts/lint.py claim <条目号> --as <你的名字>`）。",
+        "3. 回执定式（经 `lint.py ack` 落盘，禁止手写整文件）：",
+        "   `ACK(done|wontdo|blocked): <说明> —— 执行(<你的名字>)`；",
+        "   done 附证据（commit/测试结果）；blocked 必须含「解除条件」；wontdo 附异议证据。",
+        "4. **只 commit 不 push**；只 `git add` 自己改的文件，**禁止 `git add -A`**；",
+        "   来源不明的 dirty 文件保留并报告，不得清理或提交。",
+        "5. 落回执后立即自跑 `lint.py`，退出码非零自行修正再收工。",
+        "6. 执行中卡住：`agent-collab/scripts/ask.sh --task <条目号> \"问题\" --tried \"已试方案\"`",
+        "   问询监督 agent（90s 超时降级；每任务限 3 次）。",
+        "7. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。"
+      ]
+    },
+    {
+      "version": "v1",
+      "source_commit": "dd03729",
+      "note": "8 条，只有起始标记（fix-malp-issues-2-6 起）",
+      "lines": [
+        "## 多智能体循环协议（MALP，malp/v1）",
+        "",
+        "本仓库启用 MALP 多 agent 协作协议，完整资产在 `agent-collab/`。上岗必读：",
+        "",
+        "1. 每轮任务开始前，读 `agent-collab/TASKS.md` 的「进行中」区；可用",
+        "   `python3 agent-collab/scripts/lint.py status` 查看全局视图（认领时效/stale/依赖状态）。",
+        "2. 取任务：**唤醒指派的条目号优先**；未被指派则取「优先级最高、同级最小编号、无 CLAIM、",
+        "   无未消解 ACK、依赖已归档」的条目；**先落 CLAIM 再动手**",
+        "   （`python3 agent-collab/scripts/lint.py claim <条目号> --as <你的名字>`；",
+        "   依赖未归档的条目会被 claim 机械拒绝）。",
+        "3. 回执定式（经 `lint.py ack` 落盘，禁止手写整文件）：",
+        "   `ACK(done|wontdo|blocked): <说明> —— 执行(<你的名字>)`；",
+        "   done 附证据（commit/测试结果）；blocked 必须含「解除条件」；wontdo 附异议证据。",
+        "4. **只 commit 不 push**；只 `git add` 自己改的文件，**禁止 `git add -A`**；",
+        "   来源不明的 dirty 文件保留并报告，不得清理或提交。",
+        "5. 落回执后立即自跑 `lint.py`，退出码非零自行修正再收工。",
+        "6. 执行中卡住：`agent-collab/scripts/ask.sh --task <条目号> \"问题\" --tried \"已试方案\"`",
+        "   问询监督 agent（90s 超时降级；每任务限 3 次；答复须经 `lint.py answer` 落盘并带签名，",
+        "   无签名的 answers 文件会被视为伪造而忽略）。",
+        "7. **长任务每完成一个阶段，向 `agent-collab/NOTIFY.md` 单行追加心跳**：",
+        "   `执行(<你的名字>) 心跳 <unix 秒级整数>`（防止 CLAIM 超时被监督误判 stale 并 reclaim）。",
+        "8. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。"
+      ]
+    }
+  ]
+}
