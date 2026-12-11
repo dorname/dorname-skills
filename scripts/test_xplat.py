@@ -22,6 +22,7 @@ logos/resources/verify/test-results.jsonl（scenario=S04）。纯 Python 标准�
 执行命令：python3 scripts/test_xplat.py（预跑命令的第四段，排在 lint_skills、
 test_team_launch、test_sync_injection 之后；任一用例失败退出码非零）。
 """
+import hashlib
 import json
 import os
 import re
@@ -1536,6 +1537,142 @@ def case_UT_S04_41(tmp):
     assert os.listdir(tmp) == [], f"HOME 下不应有文件被创建：{os.listdir(tmp)}"
 
 
+# —— install / uninstall 用例的公共夹具 ——
+
+PKG_SRC = SKILL_SCRIPTS.parent        # 包内技能目录：skills/multiagent-loop-protocol
+SKILL_DIR_NAME = "multiagent-loop-protocol"
+MARKER_NAME = ".malpctl-install.json"
+
+
+def malpctl_install(tmp, home, *args):
+    """以仓库为包根运行 node bin/malpctl.js install/uninstall——HOME 指向用例给的
+    临时目录，绝不落到真实 HOME；返回 (退出码, 合并输出)。"""
+    env = child_env(tmp, extra={"HOME": str(home)})
+    return run(["node", "bin/malpctl.js", *args], cwd=ROOT, env=env)
+
+
+def case_UT_S04_34(tmp):
+    """malpctl install --agent claude-code,codex,agents：~/.claude/skills/<技能名>/ 与
+    ~/.agents/skills/<技能名>/ 各一份；都带溯源标记（包名、版本、文件哈希清单）；
+    文件与包内字节一致、脚本可执行、不含回车；codex 与 agents 指向同一目录只装一份。"""
+    home = Path(tmp) / "home"
+    home.mkdir()
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code,codex,agents")
+    assert rc == 0, out
+    src = PKG_SRC
+    for root in (home / ".claude" / "skills", home / ".agents" / "skills"):
+        installed = root / SKILL_DIR_NAME
+        assert installed.is_dir(), f"{root} 下应安装技能目录"
+        meta = json.loads((installed / MARKER_NAME).read_text(encoding="utf-8"))
+        assert meta["name"] == "@dorname/multiagent-loop-protocol" and meta["version"] == "0.1.0"
+        assert meta["files"], "溯源标记应含文件哈希清单"
+        for rel, digest in meta["files"].items():
+            assert hashlib.sha256((installed / rel).read_bytes()).hexdigest() == digest, rel
+        for p in sorted(src.rglob("*")):
+            if p.is_file():
+                rel = p.relative_to(src)
+                data = (installed / rel).read_bytes()
+                assert data == p.read_bytes(), f"{rel} 应与包内字节一致"
+                assert b"\r" not in data, f"{rel} 不应含回车"
+        for s in ("lint.py", "team.sh", "sync.sh", "malp", "init.sh"):
+            assert ((installed / "scripts" / s).stat().st_mode & 0o111), f"{s} 应保留可执行位"
+    assert len(list((home / ".agents" / "skills").glob(SKILL_DIR_NAME))) == 1, \
+        "codex 与 agents 同一目录应只装一份"
+
+
+def case_UT_S04_35(tmp):
+    """install 幂等与更新：已安装且与包内一致时再运行——输出含「已是最新」且文件字节
+    不变；改动一个已装文件后再运行——把该文件恢复为包内内容。"""
+    home = Path(tmp) / "home"
+    home.mkdir()
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code")
+    assert rc == 0, out
+    installed = home / ".claude" / "skills" / SKILL_DIR_NAME
+    before = snapshot(installed)
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code")
+    assert rc == 0 and "已是最新" in out, out
+    assert snapshot(installed) == before, "幂等重装不应改动文件"
+    victim = installed / "SKILL.md"
+    victim.write_bytes(victim.read_bytes() + "被改坏的尾巴\n".encode("utf-8"))
+    assert victim.read_bytes() != (PKG_SRC / "SKILL.md").read_bytes()
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code")
+    assert rc == 0, out
+    assert victim.read_bytes() == (PKG_SRC / "SKILL.md").read_bytes(), "再安装应把改动恢复为包内内容"
+
+
+def case_UT_S04_36(tmp):
+    """install 对无标记目录拒绝：目标目录已存在且没有溯源标记——不带 --force 运行
+    第一次拒绝（目录字节不变）；带 --force 运行第二次先整体备份再覆盖。"""
+    home = Path(tmp) / "home"
+    dst = home / ".claude" / "skills" / SKILL_DIR_NAME
+    dst.mkdir(parents=True)
+    (dst / "已有内容.txt").write_bytes("operator 手工放的东西\n".encode("utf-8"))
+    before = snapshot(dst)
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code")
+    assert rc != 0, out
+    assert snapshot(dst) == before, "拒绝时目录字节应不变"
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code", "--force")
+    assert rc == 0, out
+    backups = list((home / ".claude" / "skills").glob(SKILL_DIR_NAME + ".bak-*"))
+    assert len(backups) == 1, f"应先整体备份再覆盖：{backups}"
+    assert (backups[0] / "已有内容.txt").read_bytes() == "operator 手工放的东西\n".encode("utf-8"), \
+        "备份应保留原内容（备份不是删除）"
+    assert (dst / MARKER_NAME).exists() and (dst / "SKILL.md").exists(), "覆盖后应为带标记的完整安装"
+
+
+def case_UT_S04_37(tmp):
+    """install 的 dry-run 与缺省推断：--dry-run 零落盘；只有 .claude 时只装
+    claude-code；什么都没有时装 claude-code 与 codex。"""
+    # --dry-run：零落盘
+    home = Path(tmp) / "dry"
+    home.mkdir()
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code", "--dry-run")
+    assert rc == 0, out
+    assert os.listdir(home) == [], f"--dry-run 不应落盘：{os.listdir(home)}"
+    # 只有 .claude：只装 claude-code
+    home = Path(tmp) / "only-claude"
+    (home / ".claude").mkdir(parents=True)
+    rc, out = malpctl_install(tmp, home, "install")
+    assert rc == 0, out
+    assert (home / ".claude" / "skills" / SKILL_DIR_NAME / MARKER_NAME).exists()
+    assert not (home / ".agents").exists() and not (home / ".gemini").exists(), \
+        "只有 .claude 时不应安装其他渠道"
+    # 什么都没有：装 claude-code 与 codex
+    home = Path(tmp) / "empty"
+    home.mkdir()
+    rc, out = malpctl_install(tmp, home, "install")
+    assert rc == 0, out
+    assert (home / ".claude" / "skills" / SKILL_DIR_NAME / MARKER_NAME).exists()
+    assert (home / ".agents" / "skills" / SKILL_DIR_NAME / MARKER_NAME).exists()
+
+
+def case_UT_S04_38(tmp):
+    """malpctl uninstall 只删带本渠道溯源标记的目录：同名目录若无标记（operator 手工
+    放的副本）——--agent 限定与全渠道卸载都保留不动；~/.agents 下带标记的安装被删除；
+    同 skills 根下不带标记的其他目录也保留。"""
+    home = Path(tmp) / "home"
+    unmarked = home / ".claude" / "skills" / SKILL_DIR_NAME
+    unmarked.mkdir(parents=True)
+    (unmarked / "手工.txt").write_bytes("operator 手工放的副本\n".encode("utf-8"))
+    other = home / ".claude" / "skills" / "other-skill"
+    other.mkdir()
+    (other / "keep.txt").write_bytes("不是本协议的目录\n".encode("utf-8"))
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "codex")
+    assert rc == 0, out
+    marked = home / ".agents" / "skills" / SKILL_DIR_NAME
+    assert (marked / MARKER_NAME).exists()
+    rc, out = malpctl_install(tmp, home, "uninstall", "--agent", "claude-code")
+    assert rc == 0, out
+    assert unmarked.exists(), "无标记的同名目录应保留不动"
+    assert (other / "keep.txt").read_bytes() == "不是本协议的目录\n".encode("utf-8"), \
+        "不带标记的其他目录应保留"
+    rc, out = malpctl_install(tmp, home, "uninstall")
+    assert rc == 0, out
+    assert not marked.exists(), "带本渠道标记的目录应被删除"
+    assert unmarked.exists() and (unmarked / "手工.txt").read_bytes() == "operator 手工放的副本\n".encode("utf-8"), \
+        "全渠道卸载也应保留无标记目录"
+
+
 # 打包检查（pack-check 与 npm run pack:check 由 #37 落地）
 # 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
@@ -1597,6 +1734,11 @@ CASES = [
     ("UT-S04-31", case_UT_S04_31),
     ("UT-S04-32", case_UT_S04_32),
     ("UT-S04-33", case_UT_S04_33),
+    ("UT-S04-34", case_UT_S04_34),
+    ("UT-S04-35", case_UT_S04_35),
+    ("UT-S04-36", case_UT_S04_36),
+    ("UT-S04-37", case_UT_S04_37),
+    ("UT-S04-38", case_UT_S04_38),
     ("UT-S04-40", case_UT_S04_40),
     ("UT-S04-41", case_UT_S04_41),
     ("UT-S04-45", case_UT_S04_45),
