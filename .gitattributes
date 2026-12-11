@@ -12,8 +12,13 @@ logos/** -text
 # 让索引即 CRLF 的托管资产在 git status 里变脏）：协议运行层全部统一 LF。
 skills/multiagent-loop-protocol/** text eol=lf
 scripts/*.py text eol=lf
+scripts/*.js text eol=lf
 bin/** text eol=lf
 agent-collab/scripts/** text eol=lf
 agent-collab/templates/** text eol=lf
+agent-collab/ARCHIVE.md text eol=lf
+LICENSE text eol=lf
+README.md text eol=lf
+package.json text eol=lf
 .github/workflows/** text eol=lf
 # <<< MALP (malp/v1) <<<
