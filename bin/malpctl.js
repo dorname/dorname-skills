@@ -127,6 +127,44 @@ function runScript(script, args) {
 
 const SKILL_NAME = "multiagent-loop-protocol";        // 包内技能目录名（=安装后的目录名）
 const MARKER = ".malpctl-install.json";               // 本渠道溯源标记（包名、版本、安装时间、文件哈希清单）
+
+function resolveHome() {
+  // 跨平台 HOME 解析：Windows 上 Node 的 os.homedir() 忽略 HOME 只看 USERPROFILE，
+  // 而 Git Bash 与跨平台测试覆盖 HOME 时须优先认 HOME——无 HOME 再回退 USERPROFILE 与 os.homedir()
+  return process.env.HOME || process.env.USERPROFILE || os.homedir();
+}
+
+function pathExists(p) {
+  // 存在性判断用 lstatSync：悬空软链也算「已存在」（existsSync 会把断链当不存在，
+  // 导致覆盖悬空软链时 EEXIST 崩溃，而不是走安全拒绝）
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readOwnMarker(markerPath) {
+  // 读本渠道溯源标记：JSON 可解析、是对象且 channel === "malpctl" 才算合法；
+  // 损坏的 JSON 或别的渠道写的标记返回 null——按无本渠道标记处理：
+  // install 安全拒绝（--force 才备份覆盖）、uninstall 保留不动（渠道互认归后续条目）
+  try {
+    const meta = JSON.parse(fs.readFileSync(markerPath, "utf-8"));
+    if (meta && typeof meta === "object" && meta.channel === "malpctl") return meta;
+  } catch { /* 损坏或读不了：按无本渠道标记处理 */ }
+  return null;
+}
+
+function parseAgentList(value, cmd) {
+  // --agent 取值：逗号拆分去空后不得为空（--agent=""、--agent=",,," 一律报错以 2 退出）
+  const list = value.split(",").filter(Boolean);
+  if (list.length === 0) {
+    process.stderr.write(`[malpctl] ${cmd} 的 --agent 取值为空。\n`);
+    process.exit(2);
+  }
+  return list;
+}
 const AGENT_ROOTS = {
   // agent 名 → HOME 下的技能根目录（operator 2026-12-11 的查证记录）
   "claude-code": ".claude/skills",
@@ -168,27 +206,6 @@ function copyTree(src, dst) {
       fs.chmodSync(d, st.mode & 0o777);
     }
   }
-}
-
-function parseAgents(args) {
-  // 解析 --agent 名字[,名字...] 与 --all；返回 agent 名数组或 null（未指定）
-  let agents = null;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--all") agents = Object.keys(AGENT_ROOTS);
-    else if (a === "--agent") {
-      const v = args[i + 1];
-      if (!v) {
-        process.stderr.write("[malpctl] --agent 缺取值。\n");
-        process.exit(2);
-      }
-      agents = v.split(",").filter(Boolean);
-      i++;
-    } else if (a.startsWith("--agent=")) {
-      agents = a.slice(8).split(",").filter(Boolean);
-    }
-  }
-  return agents;
 }
 
 function checkAgentNames(agents) {
@@ -247,22 +264,22 @@ function cmdInstall(args) {
       hasAgentFlag = true;
     } else if (a === "--agent") {
       const v = args[i + 1];
-      if (!v) {
+      if (v === undefined) {
         process.stderr.write("[malpctl] --agent 缺取值。\n");
         process.exit(2);
       }
-      agents = v.split(",").filter(Boolean);
+      agents = parseAgentList(v, "install");
       hasAgentFlag = true;
       i++;   // 取值已消费
     } else if (a.startsWith("--agent=")) {
-      agents = a.slice(8).split(",").filter(Boolean);
+      agents = parseAgentList(a.slice(8), "install");
       hasAgentFlag = true;
     } else {
       process.stderr.write(`[malpctl] install 未知参数：${a}\n`);
       process.exit(2);
     }
   }
-  const home = os.homedir();
+  const home = resolveHome();
   if (!hasAgentFlag) agents = inferAgents(home);
   checkAgentNames(agents);
   const srcDir = path.join(PKG_ROOT, "skills", SKILL_NAME);
@@ -283,22 +300,22 @@ function cmdInstall(args) {
       fs.writeFileSync(markerPath, JSON.stringify(meta, null, 2) + "\n");
     };
     if (dry) {
-      const action = !fs.existsSync(dst) ? "将安装"
-        : fs.existsSync(markerPath) ? "将更新（本渠道已安装）"
-        : `将拒绝（已存在目录但无本渠道标记${force ? "，--force 将整体备份后覆盖" : ""}）`;
+      const action = !pathExists(dst) ? "将安装"
+        : readOwnMarker(markerPath) ? "将更新（本渠道已安装）"
+        : `将拒绝（已存在目录但无本渠道有效标记${force ? "，--force 将整体备份后覆盖" : ""}）`;
       process.stdout.write(`[malpctl] ${label}：${action}（--dry-run，零落盘）\n`);
       continue;
     }
-    if (!fs.existsSync(dst)) {
+    if (!pathExists(dst)) {
       copyTree(srcDir, dst);
       writeMarker();
       process.stdout.write(`[malpctl] ${label}：已安装 ${version}\n`);
       continue;
     }
-    if (fs.existsSync(markerPath)) {
+    const own = readOwnMarker(markerPath);
+    if (own) {
       // 本渠道已安装：版本与文件内容都一致 → 已是最新；否则按本渠道安装更新（重装覆盖）
-      const meta = JSON.parse(fs.readFileSync(markerPath, "utf-8"));
-      const same = meta.version === version &&
+      const same = own.version === version &&
         JSON.stringify(hashTree(dst, MARKER)) === JSON.stringify(hashTree(srcDir));
       if (same) {
         process.stdout.write(`[malpctl] ${label}：已是最新（${version}）\n`);
@@ -311,35 +328,62 @@ function cmdInstall(args) {
       continue;
     }
     if (!force) {
-      // 目标目录已存在但没有本渠道溯源标记：拒绝（不碰它），带 --force 才整体备份后覆盖
-      process.stderr.write(`[malpctl] ${label}：目录已存在但没有本渠道溯源标记——` +
+      // 目标已存在但没有本渠道有效标记（无标记、损坏 JSON 或别的渠道写的）：拒绝不碰它，
+      // 带 --force 才整体备份后覆盖
+      process.stderr.write(`[malpctl] ${label}：目录已存在但没有本渠道有效标记——` +
         "请人工核对；确认覆盖请带 --force（会先整体备份再覆盖）。\n");
       exitCode = 1;
       continue;
     }
-    const bak = `${dst}.bak-${Math.floor(Date.now() / 1000)}`;
-    fs.renameSync(dst, bak);   // 整体备份（不是删除），原内容在备份里
+    // 整体备份（不是删除）：同秒连跑可能撞名，bak 已存在时追加 -1、-2… 递增后缀
+    let bak = `${dst}.bak-${Math.floor(Date.now() / 1000)}`;
+    for (let n = 1; pathExists(bak); n++) bak = `${dst}.bak-${Math.floor(Date.now() / 1000)}-${n}`;
+    fs.renameSync(dst, bak);   // 原内容（含悬空软链形态）整体移进备份
     copyTree(srcDir, dst);
     writeMarker();
-    process.stdout.write(`[malpctl] ${label}：原目录无标记，已整体备份到 ${bak} 后覆盖安装 ${version}\n`);
+    process.stdout.write(`[malpctl] ${label}：原目录无有效标记，已整体备份到 ${bak} 后覆盖安装 ${version}\n`);
   }
   process.exitCode = exitCode;
 }
 
 function cmdUninstall(args) {
-  const agents = parseAgents(args);
-  if (agents !== null) checkAgentNames(agents);
-  const home = os.homedir();
-  const names = agents === null ? Object.keys(AGENT_ROOTS) : agents;
+  // 严格校验：只接受 --agent <值> / --agent=<值>；未知参数或位置参数（如漏写 --agent 的
+  // "uninstall claude-code"）一律以 2 退出且零删除——静默全渠道卸载是数据安全事故
+  let agents = null;
+  let hasAgentFlag = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--agent") {
+      const v = args[i + 1];
+      if (v === undefined) {
+        process.stderr.write("[malpctl] --agent 缺取值。\n");
+        process.exit(2);
+      }
+      agents = parseAgentList(v, "uninstall");
+      hasAgentFlag = true;
+      i++;   // 取值已消费
+    } else if (a.startsWith("--agent=")) {
+      agents = parseAgentList(a.slice(8), "uninstall");
+      hasAgentFlag = true;
+    } else {
+      process.stderr.write(`[malpctl] uninstall 未知参数：${a}` +
+        "（须用 --agent <名字[,名字...]> 指定渠道；不指定渠道的全量卸载请直接运行 malpctl uninstall）\n");
+      process.exit(2);
+    }
+  }
+  const home = resolveHome();
+  const names = hasAgentFlag ? agents : Object.keys(AGENT_ROOTS);
+  checkAgentNames(names);
   for (const t of targetDirs(names)) {
     const dst = path.join(home, t.root, SKILL_NAME);
-    if (!fs.existsSync(dst)) continue;
-    // 只删带本渠道溯源标记的目录；无标记（含别的渠道装的）一律保留不动（渠道互认归后续条目）
-    if (fs.existsSync(path.join(dst, MARKER))) {
+    if (!pathExists(dst)) continue;
+    // 只删带本渠道有效溯源标记的目录；无标记、损坏 JSON 或别的渠道写的（渠道互认归后续条目）
+    // 一律保留不动
+    if (readOwnMarker(path.join(dst, MARKER))) {
       fs.rmSync(dst, { recursive: true, force: true });
       process.stdout.write(`[malpctl] ${t.root}/${SKILL_NAME}：已卸载\n`);
     } else {
-      process.stdout.write(`[malpctl] ${t.root}/${SKILL_NAME}：无本渠道溯源标记，保留不动\n`);
+      process.stdout.write(`[malpctl] ${t.root}/${SKILL_NAME}：无本渠道有效溯源标记，保留不动\n`);
     }
   }
 }

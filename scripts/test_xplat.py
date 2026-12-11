@@ -1545,9 +1545,10 @@ MARKER_NAME = ".malpctl-install.json"
 
 
 def malpctl_install(tmp, home, *args):
-    """以仓库为包根运行 node bin/malpctl.js install/uninstall——HOME 指向用例给的
-    临时目录，绝不落到真实 HOME；返回 (退出码, 合并输出)。"""
-    env = child_env(tmp, extra={"HOME": str(home)})
+    """以仓库为包根运行 node bin/malpctl.js install/uninstall——HOME 与 USERPROFILE
+    同时指向用例给的临时目录（双保险：Windows 真机上 Node 的 os.homedir() 只看
+    USERPROFILE，避免取证时污染真实用户目录），绝不落到真实 HOME；返回 (退出码, 合并输出)。"""
+    env = child_env(tmp, extra={"HOME": str(home), "USERPROFILE": str(home)})
     return run(["node", "bin/malpctl.js", *args], cwd=ROOT, env=env)
 
 
@@ -1647,16 +1648,25 @@ def case_UT_S04_37(tmp):
 
 
 def case_UT_S04_38(tmp):
-    """malpctl uninstall 只删带本渠道溯源标记的目录：同名目录若无标记（operator 手工
-    放的副本）——--agent 限定与全渠道卸载都保留不动；~/.agents 下带标记的安装被删除；
-    同 skills 根下不带标记的其他目录也保留。"""
+    """malpctl uninstall 只删带本渠道溯源标记的目录：带标记的 claude-code 目录被直接
+    删除；同名目录若无标记（operator 手工放的副本）——--agent 限定与全渠道卸载都保留
+    不动；~/.agents 下带标记的安装被删除；同 skills 根下不带标记的其他目录也保留。"""
     home = Path(tmp) / "home"
-    unmarked = home / ".claude" / "skills" / SKILL_DIR_NAME
-    unmarked.mkdir(parents=True)
-    (unmarked / "手工.txt").write_bytes("operator 手工放的副本\n".encode("utf-8"))
     other = home / ".claude" / "skills" / "other-skill"
-    other.mkdir()
+    other.mkdir(parents=True)
     (other / "keep.txt").write_bytes("不是本协议的目录\n".encode("utf-8"))
+    # 直接删除带标记的 claude-code 目录：先装再卸，同名目录应被整体移除
+    rc, out = malpctl_install(tmp, home, "install", "--agent", "claude-code")
+    assert rc == 0, out
+    claude_dir = home / ".claude" / "skills" / SKILL_DIR_NAME
+    assert (claude_dir / MARKER_NAME).exists()
+    rc, out = malpctl_install(tmp, home, "uninstall", "--agent", "claude-code")
+    assert rc == 0, out
+    assert not claude_dir.exists(), "带标记的 claude-code 目录应被直接删除"
+    # operator 手工放一个无标记的同名副本（不放标记）——各次卸载都应保留不动
+    unmarked = claude_dir
+    unmarked.mkdir()
+    (unmarked / "手工.txt").write_bytes("operator 手工放的副本\n".encode("utf-8"))
     rc, out = malpctl_install(tmp, home, "install", "--agent", "codex")
     assert rc == 0, out
     marked = home / ".agents" / "skills" / SKILL_DIR_NAME
