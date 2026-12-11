@@ -137,6 +137,45 @@ def make_stub_herdr(tmp, name="herdr-bin"):
     return bindir
 
 
+# ———————— 链接桩夹具（1.4 符号链接完整性用例共用） ————————
+
+# ln 桩：遇到 -s（含组合选项如 -sfn）时改为拷贝（同时支持文件与目录，并模拟 -f 的
+# 先删后建）；其余情况调用真正的 ln（路径经 STUB_LN_REAL 运行时解析，不写死）。
+# 这是「无特权 Windows 上 ln -s 静默降级为拷贝」的复现夹具——Windows 形态本身无法
+# 在本机验证，桩只忠实还原降级行为。
+STUB_LN_SOURCE = '''import os
+import shutil
+import subprocess
+import sys
+
+args = sys.argv[1:]
+symlink_mode = any(a.startswith("-") and "s" in a for a in args)
+if not symlink_mode:
+    sys.exit(subprocess.run([os.environ["STUB_LN_REAL"]] + args).returncode)
+rest = [a for a in args if not a.startswith("-")]
+target, link = rest[0], rest[-1]
+if os.path.islink(link) or (os.path.exists(link) and not os.path.isdir(link)):
+    os.remove(link)
+elif os.path.isdir(link):
+    shutil.rmtree(link)
+if os.path.isdir(target):
+    shutil.copytree(target, link)
+else:
+    shutil.copy2(target, link)
+'''
+
+
+def make_stub_ln(tmp, name="ln-stub"):
+    """ln 桩目录：<tmp>/<name>/ln 可执行；返回桩目录路径（用例把它放到 PATH 首位，
+    并把真 ln 的绝对路径经 STUB_LN_REAL 传入）。"""
+    bindir = Path(tmp) / name
+    bindir.mkdir()
+    stub = bindir / "ln"
+    stub.write_bytes(("#!" + sys.executable + "\n" + STUB_LN_SOURCE).encode("utf-8"))
+    stub.chmod(0o755)
+    return bindir
+
+
 def make_git_project(tmp, name="proj", scripts=("worktree.sh",)):
     """git 假项目：git init 并提交首个版本；仓库内自带 user.name/user.email 并
     关闭提交签名；「已铺设」= 含带协议头的 agent-collab/TASKS.md 与被测脚本副本
@@ -539,6 +578,48 @@ def case_UT_S04_13(tmp):
 
 # 1.4 符号链接完整性
 
+def case_UT_S04_15(tmp):
+    """worktree 建不出链接即回滚：链接桩在 PATH 首位（ln 遇 -s 改拷贝）、假项目是
+    git 仓库且已铺设——create 以 1 退出，输出含「无法创建符号链接」与「已回滚」；
+    隔离区目录与分支都不存在；主树账本字节不变。"""
+    proj = make_git_project(tmp)
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_ledger(tasks, [entry_block(1)])   # 账本含条目，字节不变断言更有意义
+    before = tasks.read_bytes()
+    bindir = make_stub_ln(tmp)
+    env = child_env(tmp, extra={"STUB_LN_REAL": shutil.which("ln"),
+                                "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    wtdir = Path(tmp) / ".proj-worktrees" / "7-demo"
+    rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
+                  cwd=proj, env=env)
+    assert rc == 1, out
+    assert "无法创建符号链接" in out and "已回滚" in out, out
+    assert not wtdir.exists(), "回滚后隔离区目录不应存在"
+    code, out = run(["git", "rev-parse", "--verify", "refs/heads/peer/7-demo"],
+                    cwd=proj, env=env)
+    assert code != 0, "回滚后分支不应存在"
+    assert tasks.read_bytes() == before, "主树账本字节应不变"
+
+
+def case_UT_S04_16(tmp):
+    """enter 不覆盖副本：正常创建隔离区后，把其中一个链接换成含内容的普通文件——
+    enter 以 1 退出、该文件内容不变、输出含「不是符号链接」。"""
+    proj = make_git_project(tmp)
+    env = child_env(tmp)
+    wtdir = Path(tmp) / ".proj-worktrees" / "7-demo"
+    rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
+                  cwd=proj, env=env)
+    assert rc == 0, out
+    victim = wtdir / "agent-collab" / "OWNERS.md"
+    victim.unlink()
+    victim.write_bytes("手工放进来的副本\n".encode("utf-8"))
+    rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "enter", "7-demo"],
+                  cwd=proj, env=env)
+    assert rc == 1, out
+    assert "不是符号链接" in out, out
+    assert victim.read_bytes() == "手工放进来的副本\n".encode("utf-8"), "enter 不得改动该副本"
+
+
 def case_UT_S04_17(tmp):
     """正常路径回归：依次 create、enter、remove——五项都是指向主树的真符号链接；
     输出与现行一致（固定文案逐字，路径部分不比）；remove 后隔离区目录与分支被
@@ -691,6 +772,8 @@ CASES = [
     ("UT-S04-11", case_UT_S04_11),
     ("UT-S04-12", case_UT_S04_12),
     ("UT-S04-13", case_UT_S04_13),
+    ("UT-S04-15", case_UT_S04_15),
+    ("UT-S04-16", case_UT_S04_16),
     ("UT-S04-17", case_UT_S04_17),
     ("UT-S04-21", case_UT_S04_21),
     ("UT-S04-22", case_UT_S04_22),

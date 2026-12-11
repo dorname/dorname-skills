@@ -59,6 +59,26 @@ check_links() {  # 校验五个软链存在且指向主树；断裂/缺失返回
   return 0
 }
 
+verify_links() {  # 建链后逐项校验「是符号链接」且指向主树（readlink 应等于建链时写入的目标）；
+  # 任一不满足返回 1——链接桩把 -s 降级成拷贝时，实体文件/目录在这里被识破（详细设计第 6 节）
+  local WT="$1" NAME
+  for NAME in TASKS.md OWNERS.md NOTIFY.md questions answers; do
+    [ -L "$WT/agent-collab/$NAME" ] && [ -e "$WT/agent-collab/$NAME" ] \
+      && [ "$(readlink "$WT/agent-collab/$NAME")" = "$COLLAB/$NAME" ] || return 1
+  done
+  return 0
+}
+
+find_non_link() {  # 五件套里存在「有内容但不是符号链接」的条目时输出该名字并返回 0
+  local WT="$1" NAME
+  for NAME in TASKS.md OWNERS.md NOTIFY.md questions answers; do
+    if [ -e "$WT/agent-collab/$NAME" ] && [ ! -L "$WT/agent-collab/$NAME" ]; then
+      printf '%s\n' "$NAME"; return 0
+    fi
+  done
+  return 1
+}
+
 case "$CMD" in
   create)
     git -C "$MAINROOT" rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null \
@@ -66,11 +86,27 @@ case "$CMD" in
     mkdir -p "$WTROOT"
     git -C "$MAINROOT" worktree add -b "$BRANCH" "$WTDIRECT" >/dev/null
     link_five "$WTDIRECT"
+    if ! verify_links "$WTDIRECT"; then
+      # 建不出真符号链接（如 Windows 无特权，ln 桩降级成拷贝）：回滚要干净——隔离区
+      # 目录与分支都不存在、主树账本字节不变。刚建出的软链对 git 是 untracked/ignored，
+      # remove 需 --force；remove 失败兜底删目录后用 prune 清残留元数据，branch -D 强删。
+      git -C "$MAINROOT" worktree remove --force "$WTDIRECT" >/dev/null 2>&1 || rm -rf "$WTDIRECT"
+      git -C "$MAINROOT" worktree prune >/dev/null 2>&1 || true
+      git -C "$MAINROOT" branch -D "$BRANCH" >/dev/null 2>&1 || true
+      echo "worktree.sh: 当前环境无法创建符号链接，已回滚，未创建隔离区" >&2
+      echo "worktree.sh: 处置办法二选一：Windows 开启「开发者模式」并在 Git Bash 里设 MSYS=winsymlinks:nativestrict；或不用隔离区，在主树内串行协作" >&2
+      exit 1
+    fi
     echo "[worktree] 已创建：$WTDIRECT（分支 $BRANCH）"
     echo "[worktree] 运行态五件套已软链至主树唯一清单；commit 请只 add 自己文件；完成经 lint.py ack 落回执"
     ;;
   enter)
     [ -d "$WTDIRECT" ] || { echo "worktree.sh: $WTDIRECT 不存在（先 create）" >&2; exit 1; }
+    BAD="$(find_non_link "$WTDIRECT")" && {
+      # 条目存在但不是符号链接（疑似手工放进的副本）：重建会把它覆盖掉，故不做任何改动
+      echo "worktree.sh: $BAD 存在但不是符号链接——请人工核对后删除该副本再重跑 enter" >&2
+      exit 1
+    }
     if ! check_links "$WTDIRECT"; then
       echo "[worktree] 软链缺失/断裂，幂等重建……"
       link_five "$WTDIRECT"
