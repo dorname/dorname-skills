@@ -68,14 +68,14 @@
       {
         "target_path": "logos/resources/test/core-S04-test-cases.md",
         "before_sha256": null,
-        "after_sha256": "0df6e30c246f024833cf870a3eb47c58354ea5a7d0afe70d16543fc293a02e63"
+        "after_sha256": "7cf7a22b48fcb26894d36d0a1fd3b147feb80f9410bbc525286eb710f424dd58"
       }
     ],
-    "sha256": "sha256:ec99a1435d773c05b5295c1e44e824c497562fb12682aafaf6d1405a4c52f7a4"
+    "sha256": "sha256:545c6531fe5c2c6e85730fa9a5ef5a68e225527e66ead6810e5ff22fbec3c0ef"
   },
   "merge_baseline": {
     "schema": "openlogos/merge-baseline@1",
-    "delta_digest": "sha256:f7bf51d45286770e026737be416a75ec9dcc0d810d9f0f1bc1210031cb977cec",
+    "delta_digest": "sha256:14fcf1d191fe09327cfb0193a7dbcaddbdd62829048b0084d5b4ff3e6de10a52",
     "prototypes": [],
     "targets": [
       {
@@ -91,7 +91,7 @@
         "path": "logos/resources/test/core-S04-test-cases.md",
         "mode": "CREATE",
         "before": null,
-        "after_sha256": "0df6e30c246f024833cf870a3eb47c58354ea5a7d0afe70d16543fc293a02e63"
+        "after_sha256": "7cf7a22b48fcb26894d36d0a1fd3b147feb80f9410bbc525286eb710f424dd58"
       }
     ]
   },
@@ -100,6 +100,18 @@
       "amended_at": "2026-12-11T12:40:31.872Z",
       "previous_delta_digest": "sha256:871ae7c0ce5621e8302058895fba04ff8c24458de3fb01abcbeda6289397f135",
       "delta_digest": "sha256:f7bf51d45286770e026737be416a75ec9dcc0d810d9f0f1bc1210031cb977cec",
+      "targets_recomposed": [
+        "logos/resources/test/core-S03-test-cases.md",
+        "logos/resources/test/core-S04-test-cases.md"
+      ],
+      "targets_added": [],
+      "targets_restored": [],
+      "invalidated_markers": []
+    },
+    {
+      "amended_at": "2026-12-11T21:59:18.218Z",
+      "previous_delta_digest": "sha256:f7bf51d45286770e026737be416a75ec9dcc0d810d9f0f1bc1210031cb977cec",
+      "delta_digest": "sha256:14fcf1d191fe09327cfb0193a7dbcaddbdd62829048b0084d5b4ff3e6de10a52",
       "targets_recomposed": [
         "logos/resources/test/core-S03-test-cases.md",
         "logos/resources/test/core-S04-test-cases.md"

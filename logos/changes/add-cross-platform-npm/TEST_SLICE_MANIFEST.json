@@ -3,8 +3,8 @@
   "change": "add-cross-platform-npm",
   "module": "core",
   "task_fingerprint": "sha256:c0f676aea925c84a4d77e2ff150fe84f2e3d32dafaf1528b2e79609b77b9ae8e",
-  "spec_fingerprint": "sha256:203d5663b9927e7dcd8d20508bde98ed1c5f508b851baa4580224982398c9731",
-  "generated_at": "2026-12-11T12:40:32.156Z",
+  "spec_fingerprint": "sha256:6f371cf3efa40d381ba3e8fe259849e2ce12fc621b33798ae392eb3831ac2ffb",
+  "generated_at": "2026-12-11T21:59:18.494Z",
   "slices": [
     {
       "slice_id": "slice-01-xplat-runtime",
