@@ -43,16 +43,33 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 ## 使用步骤
 
 > **安装到 CLI 个人 skills 目录（本仓库场景，init 之前可选）**：
-> `bash skills/multiagent-loop-protocol/scripts/install.sh`——缺省软链安装到 claude（`~/.claude/skills/`）与 codex（`~/.codex/skills/`）；
+> `git clone` 本仓库后运行 `bash skills/multiagent-loop-protocol/scripts/install.sh`——缺省软链安装到 claude（`~/.claude/skills/`）与 codex（`~/.codex/skills/`）；
 > `--cli claude|codex|agents` 选目标、`--mode copy` 复制安装、`--force` 冲突时备份重装、`--uninstall` 卸载。
-> 断链自动修复；HOME 取脚本内 `${HOME}`，不依赖调用方 `~` 展开。安装后**新开会话**生效。
+> 建不出符号链接时自动改为拷贝安装（升级时重跑安装命令）；断链自动修复；HOME 取脚本内 `${HOME}`，不依赖调用方 `~` 展开。安装后**新开会话**生效。
 > 注意：skill 安装只是让 AI 认识本协议；在具体项目里启用协作仍需走下面的 init 铺设。
+
+> **项目铺设（首次启用协作，一条命令替代手工八步）**：
+> `bash skills/multiagent-loop-protocol/scripts/init.sh <项目目录> [--permissions] [--dry-run]`——
+> 复制模板与协议脚本、写注入段、探测信道、打印上岗指引；逐项「已存在则不覆盖」，幂等。
+> 运行后**核对输出里需要人工处理的项**：OpenLogos 项目（项目含 `logos/logos.config.json`）不改
+> `.gitignore`（该文件在 OpenLogos 下受保护），把四行反向规则原样打印并说明三点——
+> `openlogos ignore add` 不接受以 `!` 开头的反向规则，这四行要由 operator 在一个提案内或手动写入；
+> 写入位置必须在 `.gitignore` 里 OpenLogos 托管区块之外，托管区块会被重新渲染，写进去会被抹掉；
+> 写进去之前协议可以用，但账本会显示为未跟踪文件，日后新增的协议脚本要用 `git add -f` 才能提交——
+> 输出末尾把这一项列为「未完成，需 operator 处理」。`--dry-run` 只打印将做的事。
+
+> **统一入口（三平台一致的协议命令）**：
+> `bash agent-collab/scripts/malp status` 查全局视图、`bash agent-collab/scripts/malp claim <条目号> --as <你的名字>` 认领、
+> `bash agent-collab/scripts/malp ask --task <条目号> "问题" --tried "已试方案"` 问询；
+> `malp ack|archive|answer|reclaim` 转发 lint.py 同名子命令，`malp check [TASKS.md [result.md]]` 校验、
+> `malp lint …` 参数原样透传，`malp ask|worktree|watch|team` 转发同目录同名脚本；定位同目录不依赖当前目录，
+> 退出码与被转发命令一致，未知子命令打印用法并以 2 退出。直接调用 lint.py / ask.sh 等旧写法继续有效。
 
 > **已铺设项目获得 skill 升级（同步）**：
 > `bash skills/multiagent-loop-protocol/scripts/sync.sh [--project <dir>] [--dry-run]`——
 > 一键下发升级后的协议资产：AGENTS.md（及 CLAUDE.md / GEMINI.md 等价文件）注入段
 > **按内容逐行替换**（只删与已知版本逐字相同的行，项目自定义内容原样保留、相对顺序不变）、
-> `agent-collab/templates/` 整目录刷新、7 个协议脚本复制；运行态
+> `agent-collab/templates/` 整目录刷新、9 个协议脚本复制；运行态
 > （TASKS/ARCHIVE/OWNERS/NOTIFY/GOAL/questions/answers）零触碰；上岗词经模板刷新，
 > 下次 `team.sh start` 拉起自动生效。**认不出就不写**：注入段对不上任何已知版本、多个
 > 版本同时命中或起始标记多于一个时，该文件保持原样并报诊断，退出码 3（脚本与模板
@@ -61,20 +78,23 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 
 ### 模式 init — 铺设（首次或新机器，幂等绝不覆盖）
 
-1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致（不一致→报错列出冲突资产清单，人工处理），跳到第 5 步
+铺设方式：运行 `bash skills/multiagent-loop-protocol/scripts/init.sh [项目目录] [--permissions] [--dry-run]`（项目目录缺省为当前目录），再核对输出里需要人工处理的项（OpenLogos 项目的 `.gitignore` 四行规则，见第 4 步）。`--permissions` 才顺带执行权限配置（第 8 步），缺省只打印该命令并注明需要 operator 同意；`--dry-run` 只打印将做的事，零落盘。脚本行为（幂等，逐项「已存在则不覆盖」）：
+
+1. 若目标项目已有 `agent-collab/`：校验版本头 `malp/v1` 一致——一致则转去执行 `sync.sh` 完成同步；不一致→报错列出冲突文件、不动任何账本（人工处理），跳到第 5 步
 2. 复制本 skill 的整个 `templates/` 目录 → `agent-collab/templates/`（**模板源进版本库**：team.sh 模板探测项目内优先，脱离本仓库也能拉起团队）（含 `injection-history.json` 注入段历史版本登记表，供 sync.sh 按内容匹配旧注入段）；四件套 `TASKS.md`、`ARCHIVE.md`、`OWNERS.md`、`NOTIFY.md` 从中铺到 `agent-collab/` 根；创建空 `questions/`、`answers/`
-3. 复制协议脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）：lint.py / team.sh / watch.sh / ask.sh / worktree.sh / permissions.sh / sync.sh 共 7 个（install.sh 除外——装机器只服务本 skill 仓库）
-4. `.gitignore` 追加反向规则四行（目录需先豁免自身才能 re-include 内容）：
+3. 复制协议脚本 → `agent-collab/scripts/` 并 `chmod +x`（脚本随 git 进版本库）：lint.py / team.sh / watch.sh / ask.sh / worktree.sh / permissions.sh / sync.sh / malp / init.sh 共 9 个（install.sh 除外——装机器只服务本 skill 仓库）
+4. `.gitignore` 追加反向规则四行（目录需先豁免自身才能 re-include 内容），幂等：
    ```gitignore
    agent-collab/*
    !agent-collab/ARCHIVE.md
    !agent-collab/scripts/
    !agent-collab/templates/
    ```
-5. 指令文件注入：把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）。注入段含主从集成执行适配规则（条目即授权凭证）；宿主方法论项目（如 OpenLogos）建议同时在指令文件声明主控协议（见「协议嵌套（主从集成）」章节）。**主控协议声明等项目自定义内容写在注入段标记块之外**（结束标记 `<!-- /MALP malp/v1 -->` 之后），否则会被同步整段替换掉。**注入段改版的维护规则**：改动 `templates/onboarding.md` 第 1 节后，把上一版整段追加进 `templates/injection-history.json`——内容用 `git show <提交>:skills/multiagent-loop-protocol/templates/onboarding.md` 取第 1 节代码块、去掉首行起始标记，不手抄；当前版本不进登记表。漏登记的后果只是按旧版铺设的项目在同步时落到需人工处理，不会丢内容
+   **OpenLogos 项目**（项目含 `logos/logos.config.json`）不改 `.gitignore`——该文件在 OpenLogos 下受保护：把四行原样打印并说明三点（`openlogos ignore add` 不接受以 `!` 开头的反向规则，这四行要由 operator 在一个提案内或手动写入；写入位置必须在 `.gitignore` 里 OpenLogos 托管区块之外，托管区块会被重新渲染，写进去会被抹掉；写进去之前协议可以用，但账本会显示为未跟踪文件，日后新增的协议脚本要用 `git add -f` 才能提交），输出的末尾把这一项列为「未完成，需 operator 处理」
+5. 指令文件注入：调用同目录的 `sync.sh` 完成注入与资产同步——把 `templates/onboarding.md` 第 1 节注入段追加到 AGENTS.md（及存在的 CLAUDE.md / GEMINI.md 等各 CLI 等价文件；都没有则创建 AGENTS.md）。OpenLogos 项目另在标记块之外追加主控协议声明（已有同标题则跳过）。注入段含主从集成执行适配规则（条目即授权凭证）；宿主方法论项目（如 OpenLogos）建议同时在指令文件声明主控协议（见「协议嵌套（主从集成）」章节）。**主控协议声明等项目自定义内容写在注入段标记块之外**（结束标记 `<!-- /MALP malp/v1 -->` 之后），否则会被同步整段替换掉。**注入段改版的维护规则**：改动 `templates/onboarding.md` 第 1 节后，把上一版整段追加进 `templates/injection-history.json`——内容用 `git show <提交>:skills/multiagent-loop-protocol/templates/onboarding.md` 取第 1 节代码块、去掉首行起始标记，不手抄；当前版本不进登记表。漏登记的后果只是按旧版铺设的项目在同步时落到需人工处理，不会丢内容
 6. 信道探测（两态，tmux 信道已移除）：`command -v herdr` 存在且 server running → herdr prompt 注入；否则 → 手动模式（NOTIFY.md 指针 + operator 人工拉起）
 7. 打印上岗指引：首行固定「本项目唤醒信道：…」+ `templates/onboarding.md` 的上岗位词 + 直派示例 + **风险警告：进行中条目不进版本库，`git clean -fdx` / 误删 TASKS.md 会丢失未归档条目（已归档历史在 ARCHIVE.md，无损）**
-8. （可选，询问 operator 后执行）免确认权限配置：`agent-collab/scripts/permissions.sh`——claude 侧 `.claude/settings.json` 命令级白名单（协议脚本 12 条，**worktree.sh 必入集**：R8 并行取任务先建 worktree，无人值守弹确认 = 卡死）+ codex 侧 `.codex/config.toml` 项目级策略（**缺省 `approval_policy = "never"`**——无人值守必需，沙箱 workspace-write 兜底；交互使用可 `--codex-policy on-request` 回退）；`--remove` 撤销 / `--dry-run` 预览。**配置权限本身是确认点：必须 operator 明确同意后才写**；白名单只含协议脚本，`git push` / `openlogos *` 等人类确认点命令永远不进白名单
+8. （可选，询问 operator 后执行）免确认权限配置：`agent-collab/scripts/permissions.sh`——claude 侧 `.claude/settings.json` 命令级白名单（协议脚本 14 条，含统一入口的两种路径写法，**worktree.sh 必入集**：R8 并行取任务先建 worktree，无人值守弹确认 = 卡死）+ codex 侧 `.codex/config.toml` 项目级策略（**缺省 `approval_policy = "never"`**——无人值守必需，沙箱 workspace-write 兜底；交互使用可 `--codex-policy on-request` 回退）；`--remove` 撤销 / `--dry-run` 预览。**配置权限本身是确认点：必须 operator 明确同意后才写**；白名单只含协议脚本，`git push` / `openlogos *` 等人类确认点命令永远不进白名单
 
 ### 模式 architect — 架构师上岗（operator 确定目标后的全流程编排入口）
 
@@ -133,10 +153,12 @@ MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法�
 | 命令 | 用途 |
 |---|---|
 | `scripts/install.sh [--cli claude\|codex\|agents\|both] [--mode link\|copy] [--force] [--uninstall]` | 安装本 skill 到 CLI 个人 skills 目录（缺省 both=claude+codex 软链；断链自动修复；冲突默认拒绝、--force 先 mv 备份绝不删用户数据；copy 模式带 .malp-install.json 溯源；安装后校验失败自动回滚） |
-| `agent-collab/scripts/permissions.sh [--tool claude\|codex\|both] [--project <dir>] [--codex-policy on-request\|never] [--remove] [--dry-run]` | 协作脚本免确认权限配置（claude：settings.json permissions.allow 命令级白名单 12 条——worktree.sh 必入集，保留用户既有配置；codex：config.toml 项目级策略标记块，缺省 `approval_policy = "never"` 无人值守必需[沙箱兜底]、`--codex-policy on-request` 交互回退——Codex 无命令级白名单，untrusted 已退役；幂等可撤销；白名单绝不含 git push / openlogos 等人类确认点命令） |
-| `agent-collab/scripts/sync.sh [--project <dir>] [--dry-run]` | 已铺设项目同步 skill 升级：注入段**按内容逐行替换**——段区域按纯机械规则定位（有结束标记到结束标记为止；没有则跳过起始标记后第一个二级标题、到再下一个二级标题之前或文件末尾），区域内各行与已知版本（当前注入段 + `templates/injection-history.json` 登记的历史版本）贪心最左逐行匹配，恰好一个候选完全命中才处理；升级只删命中行、起止标记行与夹在相邻命中行之间的纯空行，项目自定义内容原样保留；已是最新但块内有非标准行只提示；未识别、多候选、多起始标记一律不写并报诊断（行号范围、最接近的候选、首个对不上的位置）；templates/ 整目录刷新、7 协议脚本复制（install.sh 除外）；AGENTS.md 必处理 + 存在的 CLAUDE.md/GEMINI.md 等价文件；**运行态零触碰**；dry-run 零落盘且结论与退出码同实际执行；目标 TASKS.md 版本头 malp/v1 校验，冲突拒绝写入。退出码：0 全部处理完（含仅提示）/ 1 IO 失败 / 2 用法或前置校验失败 / 3 有指令文件需人工处理（脚本与模板照常同步） |
+| `agent-collab/scripts/permissions.sh [--tool claude\|codex\|both] [--project <dir>] [--codex-policy on-request\|never] [--remove] [--dry-run]` | 协作脚本免确认权限配置（claude：settings.json permissions.allow 命令级白名单 14 条，含统一入口的两种路径写法——worktree.sh 必入集，保留用户既有配置；codex：config.toml 项目级策略标记块，缺省 `approval_policy = "never"` 无人值守必需[沙箱兜底]、`--codex-policy on-request` 交互回退——Codex 无命令级白名单，untrusted 已退役；幂等可撤销；白名单绝不含 git push / openlogos 等人类确认点命令） |
+| `agent-collab/scripts/sync.sh [--project <dir>] [--dry-run]` | 已铺设项目同步 skill 升级：注入段**按内容逐行替换**——段区域按纯机械规则定位（有结束标记到结束标记为止；没有则跳过起始标记后第一个二级标题、到再下一个二级标题之前或文件末尾），区域内各行与已知版本（当前注入段 + `templates/injection-history.json` 登记的历史版本）贪心最左逐行匹配，恰好一个候选完全命中才处理；升级只删命中行、起止标记行与夹在相邻命中行之间的纯空行，项目自定义内容原样保留；已是最新但块内有非标准行只提示；未识别、多候选、多起始标记一律不写并报诊断（行号范围、最接近的候选、首个对不上的位置）；templates/ 整目录刷新、9 协议脚本复制（install.sh 除外）；AGENTS.md 必处理 + 存在的 CLAUDE.md/GEMINI.md 等价文件；**运行态零触碰**；dry-run 零落盘且结论与退出码同实际执行；目标 TASKS.md 版本头 malp/v1 校验，冲突拒绝写入。退出码：0 全部处理完（含仅提示）/ 1 IO 失败 / 2 用法或前置校验失败 / 3 有指令文件需人工处理（脚本与模板照常同步） |
+| `agent-collab/scripts/init.sh [项目目录] [--permissions] [--dry-run]` | 一键铺设（幂等不覆盖）：模板与四件套账本、问询目录、协议脚本 9 个加可执行位、.gitignore 反向规则（OpenLogos 项目不改、打印规则并列为「未完成，需 operator 处理」）、经同目录 sync.sh 注入与资产同步、信道探测、上岗指引；已铺设项目校验版本头一致转同步、不一致报错列出冲突文件不动账本；带 --permissions 才执行权限配置，缺省只打印该命令并注明需 operator 同意；--dry-run 只打印将做的事 |
+| `bash agent-collab/scripts/malp status` / `claim <条目号> --as <名字>` / `ack <条目号> 'ACK(done): 说明' --as <名字>` / `archive <条目号>` / `answer <条目号> <SEQ> "答复" --as <名> [--role 监督\|operator]` / `reclaim <条目号> --as <新名> --by 监督(x)` | 统一入口：转发 lint.py 的同名子命令（行为见下各 lint.py 行；`malp check [TASKS.md [result.md]]` 转发校验形态、`malp lint …` 参数原样透传；`malp ask\|worktree\|watch\|team` 转发同目录同名脚本；定位同目录不依赖当前目录，退出码与被转发命令一致，未知子命令打印用法并以 2 退出；直接调用 lint.py 等旧写法继续有效） |
 | `agent-collab/scripts/team.sh start --goal "<目标>" [--exec N] [--cli claude\|codex\|gemini] [--arch-cli <cli>] [--exec-cli <cli[,cli...]>] [--model <模型>] [--arch-model <模型>] [--exec-model <模型[,模型...]>] [--workspace new\|current] [--pane <id>] [--name-prefix <前缀>] [--channel auto\|herdr\|manual] [--layout tab\|split] [--cmd-template <模板>] / stop` | 一键拉起/停止完整开发团队（GOAL.md 落盘，省略 --goal 复用已有 GOAL.md + 信道：缺省 auto = **herdr 缺省优先**[专用 workspace + agent start --kind + prompt 注入，自动处理首次 trust 确认] → 手动清单，tmux 信道已移除；显式 --channel 不可用即报错不静默降级。布局：tab 独立标签页缺省 / split root 窗口纵向分屏同屏共视[仅 herdr]。按角色 CLI：--arch-cli/--exec-cli，逗号列表按编号轮流——拉起新的 claude 或 codex 混合团队。按角色模型：--model 全体缺省，--arch-model/--exec-model 继承 --model，--exec-model 逗号列表按编号轮流——herdr 经 `-- --model` 单 argv 透传，手动清单拼 `--model '<模型>'`（POSIX 单引号转义）。承载：--workspace 缺省 new 新建 `malp-<项目名>` 工作区；current 附着调用方所在窗口——锚点 --pane 显式优先 → $HERDR_PANE_ID，不回落焦点 pane，新建 pane/tab 带 --no-focus 不抢焦点。命名：agent 名项目级派生 malp-<项目名>-arch / -exec-<N>，--name-prefix 覆盖项目段；启动前按序撞名检查——本团队仍在运行→提示先 stop，目标名被存活 agent 占用→提示换 --name-prefix，状态文件过期→拒绝启动。运行态状态文件 agent-collab/.team-state.json 逐资源即时落盘。stop：状态文件存在按模式精确清理[attached 只关本次 pane/tab 绝不 workspace close；owned 只关记录的工作区]，无状态文件回退按 label `malp-<项目名>` 查找。模板探测：项目内 `agent-collab/templates/`（init 铺设，优先）→ `$MALP_TEMPLATES` 回退 → 源仓库向上探测；`--cmd-template` 仅手动清单） |
-| `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规） |
+| `python3 agent-collab/scripts/lint.py agent-collab/TASKS.md [result.md]` | 校验清单与交付物（行号级报错，退出码非零即违规）；统一入口等价写法：`bash agent-collab/scripts/malp check agent-collab/TASKS.md [result.md]`（旧写法继续有效） |
 | `lint.py status [--stale-after 秒]` | 全局视图：进行中条目、CLAIM 时效与 ⚠STALE（综合 NOTIFY 心跳）、依赖满足状态、问询信箱、归档汇总 |
 | `lint.py claim <条目号> --as <名字>` | 代落 CLAIM 认领（自动时间戳；依赖未归档机械拒绝） |
 | `lint.py ack <条目号> 'ACK(done): 说明' --as <名字>` | 代落 ACK 回执（自动补署名并复验） |
