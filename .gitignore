@@ -3,3 +3,10 @@ agent-collab/*
 !agent-collab/ARCHIVE.md
 !agent-collab/scripts/
 !agent-collab/templates/
+
+# >>> openlogos managed >>>
+# 由 openlogos 维护，请用 `openlogos ignore` 修改；区块外内容不会被改动
+logos/.openlogos-runtime/
+logos/.openlogos-guard
+.worktrees/
+# <<< openlogos managed <<<

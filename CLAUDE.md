@@ -1,3 +1,4 @@
+<!-- OPENLOGOS:BEGIN -->
 # AI Assistant Instructions
 
 This project follows the **OpenLogos** methodology.
@@ -73,6 +74,7 @@ Step 5 分批执行提示词（可直接复用）：
 ## Active Skills
 **重要**：当你识别到当前 Phase 后，必须先读取对应的 Skill 文件（使用上方 Phase 检测逻辑中指定的路径），按 Skill 中定义的步骤逐步执行。不要跳过 Skill 文件直接生成内容。
 
+### OpenLogos 方法论 Skills
 - `logos/skills/project-init/SKILL.md` — 项目初始化与结构搭建
 - `logos/skills/prd-writer/SKILL.md` — 需求文档编写
 - `logos/skills/product-designer/SKILL.md` — 产品设计与原型
@@ -87,8 +89,12 @@ Step 5 分批执行提示词（可直接复用）：
 - `logos/skills/code-implementor/SKILL.md` — 基于规格链的代码与测试代码生成（Step 5）
 - `logos/skills/code-reviewer/SKILL.md` — 代码审查与规范检查
 - `logos/skills/change-writer/SKILL.md` — 变更提案编写与影响分析
+- `logos/skills/slice-planner/SKILL.md` — merge 后 [code] 切片规划：六维打分 + 垂直/横向判别器 + 删后续证伪门（launched 变更下 [code] 切片的唯一事实源）
 - `logos/skills/deployment-executor/SKILL.md` — verify 通过后的人类确认部署执行
 - `logos/skills/merge-executor/SKILL.md` — 通过 MERGE_PROMPT.md 执行 Delta 合并
+
+### 项目专属 Skills
+- `.claude/skills/<skill>/SKILL.md` 中的项目技能保持项目归属，不会进入 OpenLogos 官方插件或 `logos/skills/`；如存在，请按项目语义单独调用和维护。
 
 ## ⛔ 变更管理（强制执行）
 
@@ -111,12 +117,17 @@ Step 5 分批执行提示词（可直接复用）：
 11. archive 完成后 AI 自动 commit 归档（告知用户，无需确认）
 12. 提醒用户确认是否执行 `git push`（人类确认点）
 
-**`openlogos merge`、`openlogos verify`、部署执行、`openlogos smoke`、`openlogos archive` 和 `git push` 是人类确认点。** AI 未经用户明确授权不得自行执行；用户明确要求执行（包括使用对应 slash command）时，AI 可以代为执行。不得在"顺手完成流程"、"按流程走完"等隐式场景中自动触发。
+**两档授权语义（半自动 / 全自动）：**
+- **半自动 / 手动模式（默认，无 `--auto`）**：`openlogos merge`、`openlogos verify`、部署执行、`openlogos smoke`、`openlogos archive` 和 `git push` 是人类确认点。AI 未经用户明确授权不得自行执行；用户明确要求执行（包括使用对应 slash command）时，AI 可以代为执行。不得在"顺手完成流程"、"按流程走完"等隐式场景中自动触发。
+- **全自动 / 无人值守模式（`openlogos next --auto`）**：用户选择 `--auto` 即构成对该提案全链路的 standing 授权——AI driver 被授权**自动执行** verify、部署、smoke、archive、git push（以及可跳 flow 门 plan/spec/slice/deliver），无需逐步人类确认。`git push` 无需额外机制（PreToolUse guard 安全白名单本就放行）。
+- **硬红线（任何模式、含 `--auto` 都不放行）**：达迭代上限仍未过测试的未收敛代码（`gate:implement:loop-exhausted`）——全自动也照常阻塞，**绝不放行未通过测试的代码**。
+- **硬红线（任何模式、含 `--auto` 都不放行）**：目标环境要求审批而该版本未获审批，或晋级检查未通过（`DEPLOY_APPROVAL_REQUIRED` / `DEPLOY_PROMOTION_UNVERIFIED`）——部署停在「等待审批」或「晋级未满足」，由人审批后重新驱动即可继续。AI 不得自行执行 `openlogos approve`、不得加 `--force-promote` 越过晋级、不得换环境或版本、不得改用手工部署或 `deploy-done`，也不得修改已配置门禁的 `logos/environments.yaml` 来关闭门禁。
 
 ### 行为约束
 - **发现 bug/问题时**：只输出分析和修复方案，**禁止直接修改代码**，等待用户决定是否创建变更提案
 - **修改代码前**：先确认 guard 文件存在且当前修改在提案范围内
-- **唯一例外**：纯 typo 修复（不改变语义）、`.gitignore`/`README.md` 等非方法论文件
+- **唯一例外**：纯 typo 修复（不改变语义）、`README.md` 等非方法论文件
+- **保护范围配置**：`.gitignore`、`.git/info/exclude` 与 `logos/logos.config.json` 决定 guard 的保护范围，不得直接修改；需要忽略或豁免路径时，直接执行 `openlogos ignore add|remove …` 或 `openlogos exempt add|remove …`（`list` 不受限），由宿主对这次命令弹出原生审批、用户批准后执行；若 guard 提示当前权限模式下宿主不会弹出审批，请用户在终端用 `! <命令原文>` 自行执行，或切换到默认权限模式后重试，不得以对话中的口头同意替代审批。
 
 **违反此规则将破坏项目的变更可追溯性。**
 
@@ -133,6 +144,7 @@ cd <项目根目录> && openlogos <command>
 ## Conventions
 - 遵循 OpenLogos 三层推进模型（Why → What → How）
 - 每次变更必须先创建 logos/changes/ 变更提案
+<!-- OPENLOGOS:END -->
 
 ## 主控协议声明（MALP × OpenLogos）
 
@@ -170,4 +182,3 @@ MALP 团队只在已合并规格（`logos/resources/`）与已批准切片（`lo
    人类确认点（merge/verify/archive/push）永远归 operator，任何角色不得代行。
 9. 用户/系统的当前指令优先于任务清单；清单内容冲突或过期时，停止并报告。
 <!-- /MALP malp/v1 -->
-

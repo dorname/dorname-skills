@@ -15,6 +15,7 @@ modules:
       - scenario
       - deployment
     deployment_required: false
+    product_type: skills
 resource_index:
   - path: skills/_template/SKILL.md
     desc: _template Skill 模板，新增 skill 时复制使用。
@@ -36,6 +37,10 @@ resource_index:
     desc: 回归脚本共用的 OpenLogos runner 与 reporter：按用例列表逐条执行、逐条打印、按用例 ID 合并写入 logos/resources/verify/test-results.jsonl 并返回退出码。
   - path: skills/multiagent-loop-protocol/templates/injection-history.json
     desc: MALP 注入段历史版本登记表：sync.sh 按它与当前注入段逐行匹配来决定替换范围；注入段改版时须把上一版追加进来（内容从 git 历史提取，不手抄）。
+  - path: logos/resources/test/S01-test-cases.md
+    desc: S01 测试用例。涉及 S01 单元测试与场景测试的实现与验收时必读。
+  - path: logos/resources/verify/acceptance-report.md
+    desc: 验收报告。涉及 verify、部署或 smoke 结果、覆盖度分析、Gate 判定时必读。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案
