@@ -7,8 +7,9 @@ skills/multiagent-loop-protocol/scripts/ 拷进假项目的 agent-collab/scripts
 （同 S02 的做法）；git 配置不依赖全局与系统（GIT_CONFIG_NOSYSTEM=1，
 GIT_CONFIG_GLOBAL 指向临时目录里的空文件）。子进程环境显式构造，输出按字节捕获
 后显式按 UTF-8 解码；「字节不变」「逐字一致」按字节比较。用例平台无关：解释器取
-sys.executable，路径用 pathlib，需要符号链接的场景按被测脚本的既有规则（Windows
-上建不出原生符号链接的形态无法在本机验证）。
+sys.executable，路径用 pathlib，夹具写文件一律显式换行（经字节写出，Windows 上
+不会被文本模式翻转成 CRLF），需要符号链接的场景按被测脚本的既有规则（Windows 上
+建不出原生符号链接的形态无法在本机验证）。
 
 文件固定分三段：夹具区、用例区（按测试规格的小节 1.1～1.9 与二排布）、CASES 表
 （按用例 ID 顺序登记）。
@@ -21,7 +22,9 @@ logos/resources/verify/test-results.jsonl（scenario=S04）。纯 Python 标准�
 执行命令：python3 scripts/test_xplat.py（预跑命令的第四段，排在 lint_skills、
 test_team_launch、test_sync_injection 之后；任一用例失败退出码非零）。
 """
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +35,9 @@ from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_b
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_SCRIPTS = ROOT / "skills" / "multiagent-loop-protocol" / "scripts"
+SCRIPTS_DIR = ROOT / "scripts"
+LINT_PY = SKILL_SCRIPTS / "lint.py"
+LINT_SKILLS = SCRIPTS_DIR / "lint_skills.py"
 SCENARIO = "S04"
 PROTOCOL_HEAD = "<!-- protocol: malp/v1 -->"
 RUNTIME_FIVE = ("TASKS.md", "OWNERS.md", "NOTIFY.md", "questions", "answers")   # 运行态五件套
@@ -39,13 +45,14 @@ RUNTIME_FIVE = ("TASKS.md", "OWNERS.md", "NOTIFY.md", "questions", "answers")   
 
 # ———————— 夹具区 ————————
 # 「零」节的其余夹具（解释器桩目录、链接桩目录、精简 PATH、假 Bash、临时 HOME、
-# 假 herdr 桩）由用到它们的条目各自补进本区——本条目只交付 UT-S04-17 用到的
-# 夹具与通用辅助。
+# 假 herdr 桩）由用到它们的条目各自补进本区。夹具写文件一律以字节写出（显式换行，
+# Windows 上不会被文本模式翻转成 CRLF）。
 
 def child_env(tmp, extra=None):
     """子进程环境显式构造：只给 PATH、HOME、LANG 与 git 配置隔离变量，不继承
     调用方的其余环境变量；GIT_CONFIG_NOSYSTEM=1、GIT_CONFIG_GLOBAL 指向临时
-    目录里的空文件（make_git_project 已写），git 不读系统与全局配置。"""
+    目录里的空文件（make_git_project 已写），git 不读系统与全局配置。tmp 传
+    假项目所在的基目录（与 make_git_project 的实参一致）。"""
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(tmp),
@@ -61,16 +68,27 @@ def child_env(tmp, extra=None):
 def run(argv, cwd, env, timeout=120):
     """通用子进程辅助：argv 列表直接调用（不经 shell 字符串拼接），捕获字节后
     显式按 UTF-8 解码，带超时；返回 (退出码, 合并后的 stdout+stderr 文本)。"""
+    code, out, err = run_bytes(argv, cwd=cwd, env=env, timeout=timeout)
+    return code, (out + err).decode("utf-8", errors="replace")
+
+
+def run_bytes(argv, cwd, env, timeout=120):
+    """run() 的原始形态：返回 (退出码, stdout 字节, stderr 字节)，供「合法 UTF-8」
+    类断言在用例内严格解码。"""
     p = subprocess.run(argv, cwd=str(cwd), env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        timeout=timeout)
-    return (p.returncode,
-            p.stdout.decode("utf-8", errors="replace") + p.stderr.decode("utf-8", errors="replace"))
+    return p.returncode, p.stdout, p.stderr
 
 
 def read_bytes(path):
     """读文件字节（「逐字一致」按字节比较）。"""
     return Path(path).read_bytes()
+
+
+def write_lf(path, text):
+    """夹具写文本文件：统一经字节写出（内容里的换行按原样落盘，显式处理换行）。"""
+    Path(path).write_bytes(text.encode("utf-8"))
 
 
 def snapshot(root):
@@ -89,21 +107,20 @@ def make_git_project(tmp, name="proj", scripts=("worktree.sh",)):
     collab = proj / "agent-collab"
     (collab / "scripts").mkdir(parents=True)
     (collab / "templates").mkdir()
-    (collab / "TASKS.md").write_text(PROTOCOL_HEAD + "\n# 协作任务清单\n", encoding="utf-8")
-    (collab / "OWNERS.md").write_text(PROTOCOL_HEAD + "\n# 主审登记\n", encoding="utf-8")
-    (collab / "NOTIFY.md").write_text(PROTOCOL_HEAD + "\n# 通知板\n", encoding="utf-8")
-    (collab / "ARCHIVE.md").write_text(PROTOCOL_HEAD + "\n# 归档\n", encoding="utf-8")
+    write_lf(collab / "TASKS.md", PROTOCOL_HEAD + "\n# 协作任务清单\n")
+    write_lf(collab / "OWNERS.md", PROTOCOL_HEAD + "\n# 主审登记\n")
+    write_lf(collab / "NOTIFY.md", PROTOCOL_HEAD + "\n# 通知板\n")
+    write_lf(collab / "ARCHIVE.md", PROTOCOL_HEAD + "\n# 归档\n")
     (collab / "questions").mkdir()
     (collab / "answers").mkdir()
-    (collab / "templates" / "old.md").write_text("old\n", encoding="utf-8")
+    write_lf(collab / "templates" / "old.md", "old\n")
     # 已铺设项目的真实形态：agent-collab/ 下只 ARCHIVE.md、scripts/、templates/ 入库，
     # 运行态五件套被忽略——否则隔离区里的软链算 untracked，remove 的干净路径会翻车
-    (proj / ".gitignore").write_text(
-        "agent-collab/*\n!agent-collab/ARCHIVE.md\n!agent-collab/scripts/\n!agent-collab/templates/\n",
-        encoding="utf-8")
+    write_lf(proj / ".gitignore",
+             "agent-collab/*\n!agent-collab/ARCHIVE.md\n!agent-collab/scripts/\n!agent-collab/templates/\n")
     for s in scripts:
         shutil.copyfile(SKILL_SCRIPTS / s, collab / "scripts" / s)
-    (Path(tmp) / "gitconfig-empty").write_text("", encoding="utf-8")
+    (Path(tmp) / "gitconfig-empty").write_bytes(b"")
     env = child_env(tmp)
     for args in (["init"],
                  ["config", "user.name", "MALP Test"],
@@ -116,11 +133,252 @@ def make_git_project(tmp, name="proj", scripts=("worktree.sh",)):
     return proj
 
 
+# ———————— 账本夹具（1.3 换行 / 1.5 互斥锁用例共用） ————————
+
+LEDGER_HEAD = [PROTOCOL_HEAD, "# 协作任务清单", "", "## 进行中", ""]
+
+
+def entry_block(num, title="示例条目", extra=()):
+    """最小合法条目行（可过校验器）；extra 追加在验收行之后（如预置 CLAIM 行）。"""
+    return [f"### {num}. {title}",
+            "- 派单: 监督(malp-dorname-skills-arch) 2026-12-11",
+            "- 预算档: S",
+            "- 优先级: P0",
+            "- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内",
+            "- 任务书: 契约引用型，做一件可验收的事。",
+            "- 验收: 命令退出码 0。"] + list(extra)
+
+
+def write_eol_file(path, lines, eol):
+    """按给定行尾风格把行列表以字节写出（账本/归档夹具显式换行）。"""
+    Path(path).write_bytes((eol.join(lines) + eol).encode("utf-8"))
+
+
+def write_ledger(path, blocks, eol="\n"):
+    """写账本：协议头 + 「## 进行中」区 + 条目块（blocks 为行列表的列表），按给定
+    行尾风格以字节写出。"""
+    lines = list(LEDGER_HEAD)
+    for block in blocks:
+        lines.extend(block)
+        lines.append("")
+    write_eol_file(path, lines, eol)
+
+
+def paste_line(path, num, line):
+    """按文件现有换行风格向「### num.」条目块的末尾插入一行（字节口径）。真实
+    流程里审查结论由监督落盘、不经 lint.py，故由夹具代贴。"""
+    data = Path(path).read_bytes()
+    i = data.find(b"\n")
+    eol = b"\r\n" if i > 0 and data[i - 1:i] == b"\r" else b"\n"
+    lines = data.split(eol)
+    start = end = None
+    for idx, ln in enumerate(lines):
+        m = re.match(rb"^### (\d+)\. ", ln)
+        if m:
+            if start is not None:
+                end = idx
+                break
+            if int(m.group(1)) == num:
+                start = idx
+    assert start is not None, f"账本中找不到条目 #{num}"
+    if end is None:
+        end = len(lines)
+    lines.insert(end, line.encode("utf-8"))
+    Path(path).write_bytes(eol.join(lines))
+
+
+def eol_ok(path, eol):
+    """全文每个换行都是给定风格：LF → 不含 \\r；CRLF → 每个 \\n 前面都是 \\r。"""
+    data = Path(path).read_bytes()
+    if eol == "\n":
+        return b"\r" not in data
+    return data.count(b"\n") == data.count(b"\r\n")
+
+
+# ———————— 互斥锁用例的子进程驱动（1.5） ————————
+
+# 打桩导入被测 lint.py 并执行一个写子命令：argv 为 <lint 路径> <锁日志路径> <模式> <子命令 argv...>。
+# 模式 ok——fcntl 置空、msvcrt=记录调用的桩；none——fcntl 与 msvcrt 都置空；
+# fail——msvcrt 桩的加锁恒失败。桩把加锁与解锁的调用次数写到锁日志。
+LOCK_DRIVER_SOURCE = '''import importlib.util
+import json
+import sys
+
+sys.dont_write_bytecode = True   # 导入被测 lint.py 不在其目录留 __pycache__
+sys.modules["fcntl"] = None
+
+
+class StubMsvcrt:
+    """记录调用次数的 msvcrt 桩（被测代码对 msvcrt 的依赖限于 locking 与两个常量）。"""
+    LK_NBLCK = 1
+    LK_UNLCK = 2
+
+    def __init__(self, log, fail=False):
+        self._log, self._fail, self._n = log, fail, {"lock": 0, "unlock": 0}
+
+    def locking(self, fd, mode, nbytes):
+        if self._fail:
+            raise OSError("stub: 锁不可用")
+        if mode == self.LK_NBLCK:
+            self._n["lock"] += 1
+        elif mode == self.LK_UNLCK:
+            self._n["unlock"] += 1
+        with open(self._log, "w", encoding="utf-8", newline="") as f:
+            json.dump(self._n, f)
+
+
+mode = sys.argv[3]
+if mode == "none":
+    sys.modules["msvcrt"] = None          # import 抛 ImportError → 被测代码 msvcrt=None
+else:
+    sys.modules["msvcrt"] = StubMsvcrt(sys.argv[2], fail=(mode == "fail"))
+
+spec = importlib.util.spec_from_file_location("lint_under_test", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sys.argv = ["lint.py"] + sys.argv[4:]
+mod.main()
+'''
+
+
+def make_lock_driver(tmp, name="lock_driver.py"):
+    driver = Path(tmp) / name
+    driver.write_bytes(LOCK_DRIVER_SOURCE.encode("utf-8"))
+    return driver
+
+
+def run_lint_driver(driver, tmp, mode, lint_args, proj, env=None, timeout=120):
+    """跑一拍锁驱动：返回 (退出码, 合并输出, 锁日志路径)。"""
+    lock_log = Path(tmp) / f"lock-{mode}-{lint_args[0]}.json"
+    argv = [sys.executable, str(driver), str(LINT_PY), str(lock_log), mode] + lint_args
+    code, out, err = run_bytes(argv, cwd=proj, env=env or child_env(tmp), timeout=timeout)
+    return code, (out + err).decode("utf-8", errors="replace"), lock_log
+
+
 # ———————— 用例区（按测试规格的小节排布） ————————
 
 # 1.1 解释器发现（用例由 #28 落地）
 
-# 1.2 标准流编码 / 1.3 换行（用例由 #19～#22 落地）
+# 1.2 标准流编码
+
+RUNNER_PROBE_SOURCE = (
+    "import sys\n"
+    "sys.dont_write_bytecode = True\n"   # 导入共享 reporter 不在 scripts/ 下留 __pycache__
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from openlogos_reporter import run_cases\n"
+    "rc = run_cases([(\"UT-X-PROBE\", lambda t: None)], \"S9X\","
+    " result_path=sys.argv[2], tmp_prefix=\"probe-\")\n"
+    "sys.exit(rc)\n"
+)
+
+
+def copy_repo_for_probe(tmp):
+    """把 scripts/ 与 skills/multiagent-loop-protocol/ 拷进临时副本仓库，供
+    UT-S04-07 在副本内执行 lint_skills.py——它的 RESULT_PATH 随脚本位置落在副本
+    里；lint_skills 是覆盖写结果文件，直接在工作区执行会清掉其他脚本的记录。"""
+    repo = Path(tmp) / "repo"
+    shutil.copytree(SCRIPTS_DIR, repo / "scripts")
+    (repo / "skills").mkdir()
+    shutil.copytree(SKILL_SCRIPTS.parent, repo / "skills" / "multiagent-loop-protocol")
+    return repo
+
+
+def case_UT_S04_07(tmp):
+    """GBK 环境下独立脚本的标准流：lint.py status / claim、lint_skills.py、共享 runner
+    的输出均为合法 UTF-8 且含中文或 ✓，退出码与正常环境一致。"""
+    runner_probe = Path(tmp) / "runner_probe.py"
+    runner_probe.write_bytes(RUNNER_PROBE_SOURCE.encode("utf-8"))
+    probe_repo = copy_repo_for_probe(tmp)
+    probe_lint_skills = probe_repo / "scripts" / "lint_skills.py"
+
+    def probes(env, base, runner_result):
+        """四条探测命令的 (退出码, stdout, stderr, 关键词) 列表。"""
+        pairs = []
+        for argv, keyword in (
+            ([sys.executable, str(LINT_PY), "status"], "进行中"),
+            ([sys.executable, str(LINT_PY), "claim", "1", "--as", "x"], "已认领"),
+            ([sys.executable, str(probe_lint_skills)], "校验"),
+            ([sys.executable, str(runner_probe), str(SCRIPTS_DIR), str(runner_result)], "✓"),
+        ):
+            code, out, err = run_bytes(argv, cwd=base / "proj", env=env)
+            pairs.append((code, out, err, keyword))
+        return pairs
+
+    def assert_legal_utf8(rc, out, err, keyword):
+        text = out.decode("utf-8") + err.decode("utf-8")   # 严格解码：非合法 UTF-8 即抛
+        assert keyword in text, text
+        return text
+
+    # GBK 环境（PYTHONIOENCODING=gbk）与正常环境各一份独立假项目（claim 是写操作，互不污染）
+    results = {}
+    for label in ("gbk", "plain"):
+        base = Path(tmp) / label
+        proj = make_git_project(base)
+        write_ledger(proj / "agent-collab" / "TASKS.md", [entry_block(1)])   # claim 1 需要一条可认领条目
+        env = child_env(base, extra={"PYTHONIOENCODING": "gbk"} if label == "gbk" else None)
+        results[label] = probes(env, base, base / "runner-result.jsonl")
+    for (rc_g, out_g, err_g, kw), (rc_p, out_p, err_p, _) in zip(results["gbk"], results["plain"]):
+        text = assert_legal_utf8(rc_g, out_g, err_g, kw)
+        assert_legal_utf8(rc_p, out_p, err_p, kw)
+        assert rc_g == rc_p, f"GBK 环境退出码应与正常环境一致：{rc_g} != {rc_p}\n{text}"
+
+
+# 1.3 换行
+
+def case_UT_S04_12(tmp):
+    """账本保持原有换行：CRLF 与 LF 两份账本各执行认领、回执、落审查结论、归档，
+    每一步之后跑一次 lint.py 校验（口径 C：结论驻留期按既有规则恰报一条「必须归档」
+    违规，其余步骤真正通过）；CRLF 账本及其归档追加段仍为 CRLF，LF 账本保持 LF。"""
+    for eol in ("\r\n", "\n"):
+        proj = make_git_project(Path(tmp) / ("crlf" if eol == "\r\n" else "lf"))
+        collab = proj / "agent-collab"
+        tasks = collab / "TASKS.md"
+        archive = collab / "ARCHIVE.md"
+        write_ledger(tasks, [entry_block(1)], eol=eol)
+        write_eol_file(archive, [PROTOCOL_HEAD, "# 归档"], eol=eol)
+        env = child_env(proj.parent)
+        for step in (["claim", "1", "--as", "x"],
+                     ["ack", "1", "ACK(done): 证据", "--as", "x"]):
+            rc, out = run([sys.executable, str(LINT_PY)] + step + ["--tasks", str(tasks)],
+                          cwd=proj, env=env)
+            assert rc == 0, f"{eol!r} {step[0]}：{out}"
+            rc, out = run([sys.executable, str(LINT_PY), str(tasks)], cwd=proj, env=env)
+            assert rc == 0, f"{eol!r} {step[0]} 后校验：{out}"
+            assert eol_ok(tasks, eol) and eol_ok(archive, eol)
+        paste_line(tasks, 1, "审查结论(通过): 复验通过 —— 监督(malp-dorname-skills-arch)")
+        assert eol_ok(tasks, eol), "结论行应沿用账本原有换行风格"
+        rc, out = run([sys.executable, str(LINT_PY), str(tasks)], cwd=proj, env=env)
+        assert rc != 0, "结论驻留期按既有规则应报违规"
+        assert out.count("[违规]") == 1 and "已落终态审查结论，必须归档" in out, out
+        assert "未通过：1 项违规" in out, out
+        rc, out = run([sys.executable, str(LINT_PY), "archive", "1", "--tasks", str(tasks)],
+                      cwd=proj, env=env)
+        assert rc == 0, f"{eol!r} archive：{out}"
+        rc, out = run([sys.executable, str(LINT_PY), str(tasks)], cwd=proj, env=env)
+        assert rc == 0, f"{eol!r} archive 后校验：{out}"
+        assert eol_ok(tasks, eol), "归档后账本换行应保持"
+        assert eol_ok(archive, eol), "归档追加段应沿用 ARCHIVE.md 原有换行风格"
+        assert archive.read_text(encoding="utf-8").count("### 1. ") == 1
+
+
+def case_UT_S04_13(tmp):
+    """混合换行按首个行尾归一：账本首行以 CRLF 结尾、其后混有 LF 行，认领写回后
+    全文统一为 CRLF。"""
+    proj = make_git_project(tmp)
+    tasks = proj / "agent-collab" / "TASKS.md"
+    lines = LEDGER_HEAD + entry_block(1)
+    tasks.write_bytes((lines[0] + "\r\n" + "\n".join(lines[1:]) + "\n").encode("utf-8"))
+    assert not eol_ok(tasks, "\r\n"), "夹具应构造出混合换行的账本"
+    env = child_env(tmp)
+    rc, out = run([sys.executable, str(LINT_PY), "claim", "1", "--as", "x", "--tasks", str(tasks)],
+                  cwd=proj, env=env)
+    assert rc == 0, out
+    data = tasks.read_bytes()
+    assert data.count(b"\n") == data.count(b"\r\n") and data.count(b"\r\n") > 0, \
+        "写回后全文应统一为首个行尾风格（CRLF）"
+    rc, out = run([sys.executable, str(LINT_PY), str(tasks)], cwd=proj, env=env)
+    assert rc == 0, out
+
 
 # 1.4 符号链接完整性
 
@@ -168,7 +426,77 @@ def case_UT_S04_17(tmp):
     assert code != 0, "remove 后分支应不存在"
 
 
-# 1.5 账本互斥锁（用例由 #19 落地）
+# 1.5 账本互斥锁
+
+def case_UT_S04_21(tmp):
+    """msvcrt 路径的四个写子命令：fcntl 置空、msvcrt 换成记录调用的桩后，依次执行
+    认领、回执、归档、改派各一次——四次都写入成功；桩的加锁与解锁各调用一次；
+    输出不含「未加互斥锁」。"""
+    proj = make_git_project(tmp)
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_ledger(tasks, [entry_block(1),
+                         entry_block(2, extra=("CLAIM(执行(stale-x)): 1700000000",))])
+    driver = make_lock_driver(Path(tmp))
+    env = child_env(tmp)
+    outputs = []
+    logs = []
+    for lint_args in (["claim", "1", "--as", "x", "--tasks", str(tasks)],
+                      ["ack", "1", "ACK(done): 证据", "--as", "x", "--tasks", str(tasks)]):
+        code, out, log = run_lint_driver(driver, Path(tmp), "ok", lint_args, proj, env)
+        assert code == 0, out
+        outputs.append(out)
+        logs.append(log)
+    # 归档前由夹具贴审查结论（真实流程由监督落盘，不经 lint.py）
+    paste_line(tasks, 1, "审查结论(通过): 复验通过 —— 监督(malp-dorname-skills-arch)")
+    for lint_args in (["archive", "1", "--tasks", str(tasks)],
+                      ["reclaim", "2", "--as", "y", "--by", "监督(arch)", "--tasks", str(tasks)]):
+        code, out, log = run_lint_driver(driver, Path(tmp), "ok", lint_args, proj, env)
+        assert code == 0, out
+        outputs.append(out)
+        logs.append(log)
+    assert "未加互斥锁" not in "".join(outputs), outputs
+    counts = [json.loads(p.read_text(encoding="utf-8")) for p in logs]
+    assert all(c == {"lock": 1, "unlock": 1} for c in counts), counts
+    text = tasks.read_text(encoding="utf-8")
+    assert "### 1. " not in text, "归档后条目 #1 应已移出账本"
+    assert "作废CLAIM(执行(stale-x))" in text and "CLAIM(执行(y))" in text, "改派应作废旧 CLAIM 并落新认领"
+    assert "### 2. " in text
+    archived = (proj / "agent-collab" / "ARCHIVE.md").read_text(encoding="utf-8")
+    assert "### 1. " in archived, "条目 #1 应出现在 ARCHIVE.md"
+
+
+def case_UT_S04_22(tmp):
+    """两种锁都不可用时降级：fcntl 与 msvcrt 都置空后执行认领——输出含「未加互斥锁」，
+    认领照常写入。"""
+    proj = make_git_project(tmp)
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_ledger(tasks, [entry_block(1)])
+    driver = make_lock_driver(Path(tmp))
+    code, out, _ = run_lint_driver(driver, Path(tmp), "none",
+                                   ["claim", "1", "--as", "x", "--tasks", str(tasks)], proj)
+    assert code == 0, out
+    assert "未加互斥锁" in out, out
+    assert "CLAIM(执行(x))" in tasks.read_text(encoding="utf-8"), "降级后认领应照常写入"
+    rc, out = run([sys.executable, str(LINT_PY), str(tasks)], cwd=proj, env=child_env(tmp))
+    assert rc == 0, out
+
+
+def case_UT_S04_23(tmp):
+    """拿不到锁时超时报错：msvcrt 桩的加锁恒失败、等待上限设为 1 秒——重试到上限后
+    以非 0 退出，错误信息含「锁」；账本字节不变。"""
+    proj = make_git_project(tmp)
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_ledger(tasks, [entry_block(1)])
+    driver = make_lock_driver(Path(tmp))
+    before = tasks.read_bytes()
+    env = child_env(tmp, extra={"MALP_LOCK_WAIT": "1"})
+    code, out, _ = run_lint_driver(driver, Path(tmp), "fail",
+                                   ["claim", "1", "--as", "x", "--tasks", str(tasks)],
+                                   proj, env)
+    assert code != 0, out
+    assert "锁" in out, out
+    assert tasks.read_bytes() == before, "拿不到锁时账本字节应不变"
+
 
 # 1.6 统一入口与铺设脚本 / 1.7 注入段升级 / 1.8 npm 命令行与打包 / 1.9 小瑕疵
 # （用例分别由 #28～#39 落地）
@@ -176,7 +504,13 @@ def case_UT_S04_17(tmp):
 # 二、场景测试（ST-S04-01 由 #29 落地；ST-S04-02、ST-S04-03 为 [manual]，不进本回归）
 
 CASES = [
+    ("UT-S04-07", case_UT_S04_07),
+    ("UT-S04-12", case_UT_S04_12),
+    ("UT-S04-13", case_UT_S04_13),
     ("UT-S04-17", case_UT_S04_17),
+    ("UT-S04-21", case_UT_S04_21),
+    ("UT-S04-22", case_UT_S04_22),
+    ("UT-S04-23", case_UT_S04_23),
 ]
 
 
