@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# MALP（malp/v1）统一入口：一条三平台一致的协议命令（add-cross-platform-npm 详细设计第 3 节）。
+# 用法：malp <子命令> [参数...]
+#   status | claim | ack | archive | answer | reclaim   转发 lint.py 的同名子命令
+#   check [TASKS.md [result.md]]                        转发 lint.py 的校验形态
+#   lint <lint.py 参数...>                              参数原样透传 lint.py
+#   ask | worktree | watch | team <参数...>             转发同目录同名脚本（bash 调用）
+#   --help                                              打印用法，退出码 0
+# 不带参数时同样打印用法，退出码与 --help 相同（0）；未知子命令打印用法并以 2 退出。
+# 被转发的脚本按本脚本所在目录定位（不依赖当前目录）；退出码与被转发命令一致。
+# lint.py 的转发经 malp_python（UTF-8 运行内嵌解释器）；其余脚本经 bash 调用，
+# 解释器发现与 UTF-8 启动由各脚本自身的内嵌函数负责（team.sh / sync.sh / permissions.sh）。
+set -u
+
+malp_find_python() {  # 发现可执行的 Python 3：MALP_PYTHON（非空时只试它）→ python3 → python → py -3
+  # 以真实执行为准：候选连同前缀参数执行 -c "import sys"，标准输入接空，退出码为 0 才算可用（商店占位桩非 0，自然跳过）。
+  # 结果：MALP_PY=可执行文件，MALP_PY_ARGS=可选前缀参数；全部不可用则报错并以 2 退出——调用点须在任何副作用之前。
+  # 本函数体在 team.sh / sync.sh / permissions.sh / malp 四处逐字一致，改动须经架构师统一下发。
+  local spec exe prefix tried
+  local -a specs
+  MALP_PY=""; MALP_PY_ARGS=""
+  if [ -n "${MALP_PYTHON:-}" ]; then
+    specs=("${MALP_PYTHON}|"); tried="$MALP_PYTHON"
+  else
+    specs=("python3|" "python|" "py|-3"); tried="python3、python、py -3"
+  fi
+  for spec in "${specs[@]}"; do
+    exe="${spec%%|*}"; prefix="${spec#*|}"
+    if "$exe" ${prefix:+"$prefix"} -c "import sys" </dev/null >/dev/null 2>&1; then
+      MALP_PY="$exe"; MALP_PY_ARGS="$prefix"; return 0
+    fi
+  done
+  echo "未找到可执行的 Python 3（已尝试 ${tried}）——请安装 Python 3.8 及以上，或用 MALP_PYTHON 指定" >&2
+  exit 2
+}
+malp_python() {  # 以 UTF-8 运行内嵌 Python：环境变量与 -X utf8 同时设置，标准流恒为 UTF-8（不受 PYTHONIOENCODING=gbk 影响）；参数原样透传
+  PYTHONIOENCODING=utf-8 "$MALP_PY" ${MALP_PY_ARGS:+"$MALP_PY_ARGS"} -X utf8 "$@"
+}
+
+DIR="$(cd "$(dirname "$0")" && pwd)"   # 同目录定位被转发脚本，不依赖当前目录
+
+usage() {
+  cat <<'USAGE'
+用法：malp <子命令> [参数...]
+  status | claim | ack | archive | answer | reclaim   转发 lint.py 的同名子命令
+  check [TASKS.md [result.md]]                        转发 lint.py 的校验形态
+  lint <lint.py 参数...>                              参数原样透传 lint.py
+  ask | worktree | watch | team <参数...>             转发同目录同名脚本（bash 调用）
+  --help                                              打印本用法
+USAGE
+}
+
+CMD="${1:-}"
+[ -n "$CMD" ] || { usage; exit 0; }   # 不带参数：与 --help 同为 0（见文件头注释）
+
+case "$CMD" in
+  --help|-h)
+    usage
+    exit 0
+    ;;
+  status|claim|ack|archive|answer|reclaim|check|lint)
+    malp_find_python
+    if [ "$CMD" = "check" ] || [ "$CMD" = "lint" ]; then
+      malp_python "$DIR/lint.py" "${@:2}"   # check 与 lint：子命令名之后原样透传
+    else
+      malp_python "$DIR/lint.py" "$@"       # lint.py 的同名子命令：参数原样转发
+    fi
+    exit $?
+    ;;
+  ask|worktree|watch|team)
+    bash "$DIR/$CMD.sh" "${@:2}"   # 协议脚本带 .sh 后缀（ask.sh / worktree.sh / watch.sh / team.sh）
+    exit $?
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

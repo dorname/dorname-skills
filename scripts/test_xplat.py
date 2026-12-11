@@ -25,6 +25,7 @@ test_team_launch、test_sync_injection 之后；任一用例失败退出码非�
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -174,6 +175,60 @@ def make_stub_ln(tmp, name="ln-stub"):
     stub.write_bytes(("#!" + sys.executable + "\n" + STUB_LN_SOURCE).encode("utf-8"))
     stub.chmod(0o755)
     return bindir
+
+
+# ———————— 解释器桩目录与精简 PATH（1.1 解释器发现用例共用） ————————
+
+# python3 桩：打印微软商店提示文本并以 9009 退出（占位桩被跳过的复现夹具）。
+STUB_PYTHON3_SOURCE = '''#!/usr/bin/env bash
+echo "Python was not found; run without arguments to install from the Microsoft Store." >&2
+exit 9009
+'''
+
+
+def make_stub_python(tmp, name="py-stub"):
+    """解释器桩目录：python3 是商店占位桩；python 是 exec 真实解释器的 bash 包装脚本
+    （解释器路径经 sys.executable 取，不写死 python3）；没有 py。返回桩目录路径。"""
+    bindir = Path(tmp) / name
+    bindir.mkdir(parents=True)
+    py3 = bindir / "python3"
+    py3.write_bytes(STUB_PYTHON3_SOURCE.encode("utf-8"))
+    py3.chmod(0o755)
+    py = bindir / "python"
+    py.write_bytes((f"#!/usr/bin/env bash\nexec {shlex.quote(sys.executable)} \"$@\"\n").encode("utf-8"))
+    py.chmod(0o755)
+    return bindir
+
+
+LEAN_TOOLS = ("bash", "sh", "cat", "cp", "mkdir", "chmod", "rm", "mv", "rmdir",
+              "dirname", "basename", "head", "tail", "grep", "sed", "awk", "find",
+              "wc", "env", "sort", "date", "sleep", "ln", "readlink")
+
+
+def make_lean_path(tmp, name="lean"):
+    """精简 PATH 目录：常用工具的 bash 包装脚本（代替符号链接，不依赖链接特权），
+    其中没有任何 Python。返回目录路径（用例把它整个作为 PATH，不含系统路径）。"""
+    d = Path(tmp) / name
+    d.mkdir()
+    bash_path = shutil.which("bash")
+    for t in LEAN_TOOLS:
+        real = shutil.which(t)
+        if real is None:
+            continue
+        w = d / t
+        w.write_bytes((f"#!{bash_path}\nexec {shlex.quote(real)} \"$@\"\n").encode("utf-8"))
+        w.chmod(0o755)
+    return d
+
+
+def mask(text, base=None):
+    """剔除时间戳与给定的基路径后比较：unix 10 位秒值与 ISO 8601 UTC 时间戳
+    （如 GOAL.md 的「…T…Z 由 team.sh 写入」）随执行时刻而变，其余产出须逐字一致。"""
+    text = re.sub(r"\b1[0-9]{9}\b", "<TS>", text)
+    text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", "<TS>", text)
+    if base is not None:
+        text = text.replace(str(base), "<BASE>")
+    return text
 
 
 def make_git_project(tmp, name="proj", scripts=("worktree.sh",)):
@@ -345,7 +400,148 @@ def run_lint_driver(driver, tmp, mode, lint_args, proj, env=None, timeout=120):
 
 # ———————— 用例区（按测试规格的小节排布） ————————
 
-# 1.1 解释器发现（用例由 #28 落地）
+# 1.1 解释器发现
+
+def setup_discovery(tmp, label, scripts=("sync.sh", "team.sh")):
+    """解释器发现用例的假项目：已铺设（指定脚本副本 + onboarding.md 模板 + 可认领条目 #1）。"""
+    base = Path(tmp) / label
+    proj = make_git_project(base, scripts=scripts)
+    shutil.copyfile(SKILL_SCRIPTS.parent / "templates" / "onboarding.md",
+                    proj / "agent-collab" / "templates" / "onboarding.md")
+    write_ledger(proj / "agent-collab" / "TASKS.md", [entry_block(1)])
+    return base, proj
+
+
+def case_UT_S04_01(tmp):
+    """占位桩被跳过：PATH 首位是解释器桩目录（python3=商店桩、python=真实解释器）——
+    在假项目执行 sync，再执行 team.sh start（手动信道）：两者退出码均为 0；
+    指令文件含标记块；手动清单含启动命令；输出不含商店提示文本。"""
+    base, proj = setup_discovery(tmp, "case")
+    bindir = make_stub_python(base)
+    env = child_env(base, extra={"PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    rc, out = run(["bash", "agent-collab/scripts/sync.sh"], cwd=proj, env=env)
+    assert rc == 0 and "Python was not found" not in out, out
+    assert "<!-- MALP malp/v1 -->" in (proj / "AGENTS.md").read_text(encoding="utf-8")
+    code, out, err = run_bytes(["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G",
+                                "--channel", "manual", "--exec", "1"],
+                               cwd=proj, env=env, timeout=30)
+    text = (out + err).decode("utf-8")
+    assert code == 0 and "Python was not found" not in text, text
+    assert "手动启动命令清单" in text, text
+    assert re.search(r"^\s+cd .+", text, re.M), text   # 清单逐条含 cd <项目> && <启动命令>
+
+
+def case_UT_S04_02(tmp):
+    """四个脚本逐个在占位桩下工作：team.sh（手动清单启动）、sync.sh、permissions.sh、
+    malp claim 1 --as x 都以 0 退出，产出与正常环境下逐字一致——两套环境各在一份同构
+    假项目上执行，stdout 剔除路径与时间戳后逐行比较，产出文件经同样剔除后逐字比较。"""
+    onboarding = SKILL_SCRIPTS.parent / "templates" / "onboarding.md"
+    bindir = make_stub_python(Path(tmp) / "stubbin")
+
+    def make_filled(label):
+        base = Path(tmp) / label
+        proj = make_git_project(base, scripts=("sync.sh", "team.sh", "permissions.sh"))
+        shutil.copyfile(onboarding, proj / "agent-collab" / "templates" / "onboarding.md")
+        write_ledger(proj / "agent-collab" / "TASKS.md", [entry_block(1)])
+        return base, proj
+
+    def plans_for(proj):
+        return (
+            ("team", ["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G",
+                      "--channel", "manual", "--exec", "1"], 30,
+             ("agent-collab/GOAL.md", "agent-collab/.team-state.json")),
+            ("sync", ["bash", "agent-collab/scripts/sync.sh"], 60, ("AGENTS.md",)),
+            ("perm", ["bash", "agent-collab/scripts/permissions.sh", "--tool", "claude",
+                      "--project", str(proj)], 60, (".claude/settings.json",)),
+            ("claim", ["bash", str(SKILL_SCRIPTS / "malp"), "claim", "1", "--as", "x"], 60,
+             ("agent-collab/TASKS.md",)),
+        )
+
+    results = {}
+    for label, extra in (("stub", {"PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)}),
+                         ("plain", {})):
+        base, proj = make_filled(label)
+        env = child_env(base, extra=extra)
+        rows = []
+        for name, argv, timeout, artifacts in plans_for(proj):
+            code, out, err = run_bytes(argv, cwd=proj, env=env, timeout=timeout)
+            text = mask((out + err).decode("utf-8", errors="replace"), base)
+            arts = tuple(mask((proj / a).read_text(encoding="utf-8"), base) if (proj / a).exists() else None
+                         for a in artifacts)
+            rows.append((name, code, text, arts))
+        results[label] = rows
+    for (n1, c1, o1, a1), (n2, c2, o2, a2) in zip(results["stub"], results["plain"]):
+        assert c1 == c2 == 0, f"{n1}：退出码 stub={c1} plain={c2}\n{o1}\n{o2}"
+        assert o1 == o2, f"{n1}：输出不一致\n--- stub ---\n{o1}\n--- plain ---\n{o2}"
+        assert a1 == a2, f"{n1}：产出不一致\n--- stub ---\n{a1}\n--- plain ---\n{a2}"
+
+
+def case_UT_S04_03(tmp):
+    """MALP_PYTHON 指定生效：精简 PATH（没有任何 Python）上设 MALP_PYTHON 为真实
+    解释器绝对路径后执行 sync——退出码 0，注入完成。"""
+    base, proj = setup_discovery(tmp, "case", scripts=("sync.sh",))
+    lean = make_lean_path(base)
+    env = child_env(base, extra={"PATH": str(lean), "MALP_PYTHON": sys.executable})
+    rc, out = run(["bash", "agent-collab/scripts/sync.sh"], cwd=proj, env=env)
+    assert rc == 0 and "新建写入标记块" in out, out
+    assert "<!-- MALP malp/v1 -->" in (proj / "AGENTS.md").read_text(encoding="utf-8")
+
+
+def case_UT_S04_04(tmp):
+    """MALP_PYTHON 指向不可执行的值：分别执行 sync 与 team.sh start——两者退出码均为 2，
+    输出含「未找到可执行的 Python 3」与「MALP_PYTHON」；指令文件与账本字节不变。"""
+    base, proj = setup_discovery(tmp, "case")
+    lean = make_lean_path(base)
+    env = child_env(base, extra={"PATH": str(lean), "MALP_PYTHON": str(base / "nope" / "python")})
+    before = snapshot(proj)
+    rc, out = run(["bash", "agent-collab/scripts/sync.sh"], cwd=proj, env=env)
+    assert rc == 2, out
+    assert "未找到可执行的 Python 3" in out and "MALP_PYTHON" in out, out
+    code, out, err = run_bytes(["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G",
+                                "--channel", "manual", "--exec", "1"],
+                               cwd=proj, env=env, timeout=30)
+    text = (out + err).decode("utf-8")
+    assert code == 2, text
+    assert "未找到可执行的 Python 3" in text and "MALP_PYTHON" in text, text
+    assert snapshot(proj) == before, "失败路径不得创建或改写任何文件"
+
+
+def case_UT_S04_05(tmp):
+    """全链不可用时无副作用：精简 PATH 且未设 MALP_PYTHON——依次执行 sync、
+    team.sh start、permissions.sh、malp status：四个都退出码 2，输出含
+    「未找到可执行的 Python 3」；假项目内没有文件被创建或改写。"""
+    base, proj = setup_discovery(tmp, "case", scripts=("sync.sh", "team.sh", "permissions.sh"))
+    lean = make_lean_path(base)
+    env = child_env(base, extra={"PATH": str(lean)})
+    before = snapshot(proj)
+    checks = (
+        ["bash", "agent-collab/scripts/sync.sh"],
+        ["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G", "--channel", "manual", "--exec", "1"],
+        ["bash", "agent-collab/scripts/permissions.sh", "--tool", "claude", "--project", str(proj)],
+        ["bash", str(SKILL_SCRIPTS / "malp"), "status"],
+    )
+    for argv in checks:
+        code, out, err = run_bytes(argv, cwd=proj, env=env, timeout=30)
+        text = (out + err).decode("utf-8")
+        assert code == 2, f"{argv[3] if len(argv) > 3 else argv[1]}：退出码 {code}\n{text}"
+        assert "未找到可执行的 Python 3" in text, text
+    assert snapshot(proj) == before, "失败路径不得创建或改写任何文件"
+
+
+def case_UT_S04_06(tmp):
+    """四份发现函数逐字一致：读取 team.sh、sync.sh、permissions.sh、malp——四个文件里
+    malp_find_python 的函数体（从「malp_find_python() {」行到第一个顶格「}」行）逐字相同。"""
+
+    def body(path):
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        start = next(i for i, l in enumerate(lines) if l.startswith("malp_find_python() {"))
+        end = next(i for i in range(start, len(lines)) if lines[i] == "}")
+        return "\n".join(lines[start:end + 1])
+
+    bodies = {p: body(SKILL_SCRIPTS / p)
+              for p in ("team.sh", "sync.sh", "permissions.sh", "malp")}
+    uniq = set(bodies.values())
+    assert len(uniq) == 1, f"函数体不一致：{bodies}"
 
 # 1.2 标准流编码
 
@@ -867,8 +1063,58 @@ def case_UT_S04_23(tmp):
     assert tasks.read_bytes() == before, "拿不到锁时账本字节应不变"
 
 
-# 1.6 统一入口与铺设脚本 / 1.7 注入段升级 / 1.8 npm 命令行与打包
-# （用例分别由 #28～#39 落地）
+# 1.6 统一入口与铺设脚本
+
+MALP_ENTRY = SKILL_SCRIPTS / "malp"   # 统一入口（定位不依赖当前目录，经源仓库路径调用）
+
+
+def case_UT_S04_24(tmp):
+    """malp 的转发与参数透传：--help 退出码 0 并列出全部子命令；malp status 与
+    malp lint status 的输出与直接调用 lint.py status 一致；check 与 claim 的效果
+    与直接调用一致；malp worktree 缺参数时退出码与被转发脚本一致。"""
+    base, proj = setup_discovery(tmp, "malp", scripts=("worktree.sh",))
+    env = child_env(base)
+    rc, out = run(["bash", str(MALP_ENTRY), "--help"], cwd=proj, env=env)
+    assert rc == 0, out
+    for sub in ("status", "claim", "ack", "archive", "answer", "reclaim", "check",
+                "lint", "ask", "worktree", "watch", "team"):
+        assert sub in out, f"帮助应列出 {sub}：{out}"
+    # 两种查状态：输出与直接调用 lint.py status 一致（CLAIM 年龄秒数等经 mask 剔除）
+    rc1, out1 = run(["bash", str(MALP_ENTRY), "status"], cwd=proj, env=env)
+    rc2, out2 = run([sys.executable, str(LINT_PY), "status"], cwd=proj, env=env)
+    assert rc1 == rc2 == 0, (out1, out2)
+    assert mask(out1) == mask(out2), f"--- malp ---\n{out1}\n--- lint.py ---\n{out2}"
+    rc3, out3 = run(["bash", str(MALP_ENTRY), "lint", "status"], cwd=proj, env=env)
+    assert rc3 == 0 and mask(out3) == mask(out2), out3
+    # check：效果与直接调用一致（合法账本校验通过）
+    rc, out = run(["bash", str(MALP_ENTRY), "check", "agent-collab/TASKS.md"], cwd=proj, env=env)
+    assert rc == 0 and "[lint] 通过：0 项违规" in out, out
+    # claim：与直接调用等价——两份同构假项目分别用 malp 与 lint.py claim，账本 mask 后一致
+    base_b, proj_b = setup_discovery(tmp, "direct", scripts=())
+    env_b = child_env(base_b)
+    rc, out = run(["bash", str(MALP_ENTRY), "claim", "1", "--as", "x"], cwd=proj, env=env)
+    assert rc == 0, out
+    rc_b, out_b = run([sys.executable, str(LINT_PY), "claim", "1", "--as", "x"], cwd=proj_b, env=env_b)
+    assert rc_b == 0, out_b
+    assert mask(out) == mask(out_b), (out, out_b)
+    a = mask((proj / "agent-collab" / "TASKS.md").read_text(encoding="utf-8"))
+    b = mask((proj_b / "agent-collab" / "TASKS.md").read_text(encoding="utf-8"))
+    assert a == b, f"malp claim 与直接调用的账本产出应一致\n---\n{a}\n---\n{b}"
+    # worktree 缺参数：退出码与被转发脚本一致（不真的拉起任何东西）
+    rc_m, out_m = run(["bash", str(MALP_ENTRY), "worktree"], cwd=proj, env=env)
+    rc_d, out_d = run(["bash", str(SKILL_SCRIPTS / "worktree.sh")], cwd=proj, env=env)
+    assert rc_m == rc_d == 2, (rc_m, rc_d, out_m, out_d)
+
+
+def case_UT_S04_25(tmp):
+    """malp 未知子命令：以 2 退出并输出用法。"""
+    base, proj = setup_discovery(tmp, "case", scripts=())
+    rc, out = run(["bash", str(MALP_ENTRY), "nosuch"], cwd=proj, env=child_env(base))
+    assert rc == 2, out
+    assert "用法：malp" in out, out
+
+
+# 1.7 注入段升级 / 1.8 npm 命令行与打包（用例由 #30、#33～#39 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
 
@@ -896,6 +1142,12 @@ def case_UT_S04_45(tmp):
 # 二、场景测试（ST-S04-01 由 #29 落地；ST-S04-02、ST-S04-03 为 [manual]，不进本回归）
 
 CASES = [
+    ("UT-S04-01", case_UT_S04_01),
+    ("UT-S04-02", case_UT_S04_02),
+    ("UT-S04-03", case_UT_S04_03),
+    ("UT-S04-04", case_UT_S04_04),
+    ("UT-S04-05", case_UT_S04_05),
+    ("UT-S04-06", case_UT_S04_06),
     ("UT-S04-07", case_UT_S04_07),
     ("UT-S04-08", case_UT_S04_08),
     ("UT-S04-09", case_UT_S04_09),
@@ -912,6 +1164,8 @@ CASES = [
     ("UT-S04-21", case_UT_S04_21),
     ("UT-S04-22", case_UT_S04_22),
     ("UT-S04-23", case_UT_S04_23),
+    ("UT-S04-24", case_UT_S04_24),
+    ("UT-S04-25", case_UT_S04_25),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
 ]
