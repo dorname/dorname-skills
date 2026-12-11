@@ -216,5 +216,10 @@ echo "风险警告：进行中条目不进版本库，git clean -fdx / 误删 TA
 # ⑥ 权限配置
 run_perms
 
+# 收尾（详细设计第 9 节第 2 步）：OpenLogos 项目的未完成项按契约列在输出末尾——
+# 第 2 步处的说明原样保留，此处再列一次以免被上岗指引盖住；无未完成项不打印
+if [ "$OPENLOGOS" = 1 ]; then
+  echo "[init] 未完成，需 operator 处理：.gitignore 的四行反向规则（内容与「托管区块之外」的写入位置见上方第 ② 步说明）"
+fi
 [ "$RC" -eq 0 ] && echo "[init] 铺设完成。核对输出里需要人工处理的项。"
 exit "$RC"
