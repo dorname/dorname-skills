@@ -26,6 +26,9 @@ const SCRIPTS = ["ask.sh", "init.sh", "install.sh", "lint.py", "malp", "permissi
 // 白名单：package.json files 的四条目展开 + npm 隐式包含的 package.json 自身
 const ALLOWED_EXACT = ["LICENSE", "README.md", "package.json"];
 const ALLOWED_PREFIXES = ["bin/", `${SKILL_DIR}/`];
+// 必需模板：显式列出（不能靠 readdir 动态收集——包内删掉一个模板时那样会查不出缺失）
+const TEMPLATES = ["ARCHIVE.md", "GOAL.md", "NOTIFY.md", "OWNERS.md", "TASKS.md",
+  "injection-history.json", "onboarding.md", "result.md"];
 
 // 「本机绝对路径」检测：开发者个人主目录形态（/home/、/Users/、/root/、C:\Users\）——
 // 不含 /usr/bin/bash、/proc/version、C:\Program Files\Git\... 这类合法通用路径
@@ -59,9 +62,11 @@ function checkAll(root, files, pkg) {
 
   // ② 覆盖完整性：命令行文件、LICENSE 与包内协议脚本目录（10 个脚本 + 全部模板）必须都在清单里
   const templatesDir = path.join(root, SKILL_DIR, "templates");
-  const templates = fs.existsSync(templatesDir)
+  const present = fs.existsSync(templatesDir)
     ? fs.readdirSync(templatesDir).filter((n) => fs.statSync(path.join(templatesDir, n)).isFile())
     : [];
+  // 必需模板用显式常量（包内删模板也查得出缺失），目录里多出的现有文件取并集一并覆盖
+  const templates = [...new Set([...TEMPLATES, ...present])];
   const required = ["LICENSE", BIN_TARGET,
     ...SCRIPTS.map((s) => `${SKILL_DIR}/scripts/${s}`),
     ...templates.map((t) => `${SKILL_DIR}/templates/${t}`)];
@@ -85,8 +90,8 @@ function checkAll(root, files, pkg) {
     if (data.includes(0x0d)) lfBad.push(rel);   // CRLF 或裸 CR 都算 LF 违规
     if (isExecutablePath(rel) && !(fs.statSync(p).mode & 0o111)) execBad.push(rel);
     const text = data.toString("utf-8");
-    if (ABS_PATH_RE.test(text)) absBad.push(rel);
-    else if (CREDENTIAL_RES.some((re) => re.test(text))) credBad.push(rel);
+    if (ABS_PATH_RE.test(text)) absBad.push(rel);   // 两个独立 if：同文件同含两类问题时都报
+    if (CREDENTIAL_RES.some((re) => re.test(text))) credBad.push(rel);
   }
   if (lfBad.length) fail("全 LF", `以下文件含 CR（应为 LF）：${lfBad.slice(0, 8).join("、")}${lfBad.length > 8 ? "…" : ""}`);
   if (execBad.length) fail("可执行位", `脚本/命令行文件丢失可执行位：${execBad.slice(0, 8).join("、")}`);
@@ -134,9 +139,18 @@ function frontmatterOf(file) {
     const m = text.match(/^---\s*\n([\s\S]*?)\n---\s*\n/);
     if (!m) return null;
     const meta = {};
+    let lastKey = null;
     for (const line of m[1].split("\n")) {
+      if (/^\s/.test(line) && lastKey) {
+        // YAML 多行缩进续行 / 块标量（| 或 >）：并入上一键的取值，避免截断
+        meta[lastKey] += "\n" + line.trim();
+        continue;
+      }
       const kv = line.match(/^([A-Za-z_][\w-]*):\s*(.*)$/);
-      if (kv) meta[kv[1]] = kv[2].trim();
+      if (kv) {
+        lastKey = kv[1];
+        meta[lastKey] = kv[2].trim();
+      }
     }
     return meta;
   } catch {
@@ -177,9 +191,11 @@ function copyTree(src, dst) {
 }
 
 function buildPackageCopy(dst) {
-  // 在 dst 构造一份干净的包副本：白名单内容 + package.json；返回其 pkg 对象
+  // 在 dst 构造一份干净的包副本：白名单内容 + package.json；返回其 pkg 对象。
+  // 只复制 SKILL_DIR 本身——复制整个 skills/ 会把白名单外的目录（如 skills/_template/）
+  // 带进干净副本，基线自带违规会让自检假绿
   fs.mkdirSync(path.join(dst, "bin"), { recursive: true });
-  copyTree(path.join(PKG_ROOT, "skills"), path.join(dst, "skills"));
+  copyTree(path.join(PKG_ROOT, SKILL_DIR), path.join(dst, SKILL_DIR));
   fs.copyFileSync(path.join(PKG_ROOT, BIN_TARGET), path.join(dst, BIN_TARGET));
   fs.chmodSync(path.join(dst, BIN_TARGET), fs.statSync(path.join(PKG_ROOT, BIN_TARGET)).mode & 0o777);
   for (const f of ["LICENSE", "README.md"]) {
@@ -223,8 +239,27 @@ function selfTest() {
     }, "可执行位"],
     ["超长的 compatibility", (dst) => {
       const p = path.join(dst, SKILL_MD);
-      const text = fs.readFileSync(p, "utf-8").replace(/^---\n/, `---\ncompatibility: ${longCompat}\n`);
-      fs.writeFileSync(p, text);
+      // 先移除 frontmatter 里已有的 compatibility 键行与其多行缩进续行——#40 落地后
+      // SKILL.md 会有正常的 compatibility 字段，YAML 同键后行覆盖前行，不移除会使
+      // 超长取值失效、自检与 UT-S04-43 假红
+      const lines = fs.readFileSync(p, "utf-8").split("\n");
+      let inFm = false, seenEnd = false, skipping = false;
+      const kept = [];
+      for (const line of lines) {
+        if (!seenEnd && line.trim() === "---") {
+          if (!inFm) inFm = true;
+          else seenEnd = true;
+          kept.push(line);
+          continue;
+        }
+        if (inFm && !seenEnd) {
+          if (/^compatibility:/.test(line)) { skipping = true; continue; }   // 键行移除
+          if (skipping && /^\s/.test(line)) continue;                        // 缩进续行移除
+          skipping = false;
+        }
+        kept.push(line);
+      }
+      fs.writeFileSync(p, kept.join("\n").replace("\n---\n", `\ncompatibility: ${longCompat}\n---\n`));
     }, "SKILL.md 元数据"],
     ["本机绝对路径", (dst) => {
       const p = path.join(dst, "README.md");
@@ -246,6 +281,16 @@ function selfTest() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pack-check-self-"));
   let ok = true;
   try {
+    // 先对一份未变异的干净副本跑同一套检查：基线必须 0 违规——否则副本被白名单外
+    // 内容污染，各项「命中」都是假绿，自检直接报错退出 1
+    const baseline = path.join(tmp, "baseline");
+    const basePkg = buildPackageCopy(baseline);
+    const baselineProblems = checkAll(baseline, enumerate(baseline), basePkg);
+    if (baselineProblems.length) {
+      process.stderr.write("[pack-check] --self-test 干净副本基线自带违规（自检会假绿）：" +
+        baselineProblems.map((p) => `${p.rule}：${p.detail}`).join(" | ") + "\n");
+      process.exit(1);
+    }
     let i = 0;
     for (const [name, mutate, expectedRule] of cases) {
       const dst = path.join(tmp, `case-${i++}`);

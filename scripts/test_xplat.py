@@ -1689,6 +1689,10 @@ def case_UT_S04_42(tmp):
     npm = shutil.which("npm")
     assert npm, "本机找不到 npm（用例依赖）"
     env = child_env(tmp)
+    for var in ("SystemRoot", "COMSPEC"):
+        # Windows 下 npm.cmd 经 cmd.exe 执行需要这两个基础变量（存在才透传，不打印值）
+        if var in os.environ:
+            env[var] = os.environ[var]
     rc, out = run([npm, "run", "pack:check"], cwd=ROOT, env=env)
     assert rc == 0, out
     rc, out = run([npm, "run", "pack-check"], cwd=ROOT, env=env)
