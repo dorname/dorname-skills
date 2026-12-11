@@ -29,7 +29,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
-from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_bytecode 之后）
+from openlogos_reporter import run_cases, run_bash  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "multiagent-loop-protocol"
@@ -102,7 +102,7 @@ def text(*parts):
 
 
 def write(path, content):
-    Path(path).write_text(content, encoding="utf-8")
+    Path(path).write_text(content, encoding="utf-8", newline="\n")   # 显式 LF：Windows 文本模式默认会翻转换行
 
 
 def read(path):
@@ -127,8 +127,9 @@ def run_sync(proj, skill=SKILL, dry=False):
     cmd = ["bash", str(Path(skill) / "scripts" / "sync.sh"), "--project", str(proj)]
     if dry:
         cmd.append("--dry-run")
-    r = subprocess.run(cmd, capture_output=True,
-                       encoding="utf-8", errors="replace")   # 显式解码，不依赖调用方 locale
+    r = run_bash(cmd, capture_output=True,
+                 encoding="utf-8", errors="replace")   # 显式解码，不依赖调用方 locale；
+    # run_bash 在 Windows 上换 find_bash() 绝对路径并按 MSYS2 规则构造命令行
     return r.returncode, r.stdout + r.stderr
 
 

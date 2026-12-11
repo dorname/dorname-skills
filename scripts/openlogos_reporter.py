@@ -15,7 +15,10 @@ reporter 的写法只有这一份。纯 Python 标准库，零第三方依赖。
         sys.exit(main())
 """
 import json
+import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -103,3 +106,141 @@ def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="�
         shown = result_path
     print(f"{label} {len(cases)} 条用例，结果已合并写入 {shown}")
     return 1 if any_fail else 0
+
+
+# ———————— 跨平台测试公共层（M8 Windows 取证修复，供各回归脚本复用） ————————
+# 纯 Python 标准库；只在本文件内新增，不改变 run_cases / merge_report 的既有行为。
+
+def _is_windows():
+    return os.name == "nt"
+
+
+def _win_usable_bash(p):
+    """候选 bash 可用：文件存在，且不是 System32 下的 WSL 启动器（Win32 CreateProcessW
+    对裸 "bash" 会优先命中它并报 Bash/Service/0x8007072c）。"""
+    try:
+        if not os.path.isfile(p):
+            return False
+    except OSError:
+        return False
+    low = p.lower()
+    return not (low.endswith("bash.exe") and "system32" in low)
+
+
+def find_bash():
+    """定位可用的 bash：Linux/macOS 取 shutil.which("bash")；Windows 上绝不返回
+    System32\\bash.exe，依次尝试 MALP_BASH → CLAUDE_CODE_GIT_BASH_PATH → EXEPATH
+    （含自身、bin、usr/bin 及上级目录形态）→ PATH 上全部 git.exe 向上 1～3 级父目录
+    推导 bin/bash.exe 与 usr/bin/bash.exe → PATH 上非 System32 的 bash.exe → 常见
+    Git 安装目录。找不到返回 None。"""
+    if not _is_windows():
+        found = shutil.which("bash")
+        return found
+
+    candidates = []
+    if os.environ.get("MALP_BASH"):
+        candidates.append(os.environ["MALP_BASH"])
+    if os.environ.get("CLAUDE_CODE_GIT_BASH_PATH"):
+        candidates.append(os.environ["CLAUDE_CODE_GIT_BASH_PATH"])
+    exe_path = os.environ.get("EXEPATH")
+    if exe_path:
+        up = os.path.dirname(exe_path.rstrip("\\/"))
+        for base in (exe_path, up):
+            candidates += [os.path.join(base, "bash.exe"),
+                           os.path.join(base, "bin", "bash.exe"),
+                           os.path.join(base, "usr", "bin", "bash.exe")]
+    # PATH 上全部 git.exe（不遇首个就停）向上 1～3 级父目录推导两种形态
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if not d:
+            continue
+        git_exe = os.path.join(d, "git.exe")
+        if os.path.isfile(git_exe):
+            cur = d
+            for _ in range(3):
+                cur = os.path.dirname(cur)
+                if not cur or cur == os.path.dirname(cur):
+                    break
+                candidates.append(os.path.join(cur, "bin", "bash.exe"))
+                candidates.append(os.path.join(cur, "usr", "bin", "bash.exe"))
+    # PATH 上非 System32 的 bash.exe
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d:
+            candidates.append(os.path.join(d, "bash.exe"))
+    # 常见 Git 安装目录
+    for base in (r"C:\Program Files\Git", r"C:\Program Files (x86)\Git",
+                 r"C:\Git", r"D:\Git"):
+        candidates += [os.path.join(base, "bin", "bash.exe"),
+                       os.path.join(base, "usr", "bin", "bash.exe")]
+    for c in candidates:
+        if c and _win_usable_bash(c):
+            return c
+    return None
+
+
+def to_posix_path(p):
+    """Windows 路径（如 C:\\foo\\bar）转为 Git Bash 识别的 /c/foo/bar；
+    POSIX 形态路径原样返回（仅统一反斜杠）。"""
+    p = str(p)
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", p)
+    if not m:
+        return p.replace("\\", "/")
+    return "/{}/{}".format(m.group(1).lower(), m.group(2).replace("\\", "/"))
+
+
+def win_msys_cmdline(argv):
+    """Windows 上原生 Python 启动 MSYS2 bash.exe 的命令行构造：subprocess.list2cmdline
+    只对含空白/双引号的参数加引号，裸 it's 的单引号会被 MSYS2 吞到行尾（实测已证实）——
+    对空串或含空白/双引号/单引号/通配符（'*?[）的参数显式按 Win32 规则双引号包裹
+    （内部 " 翻倍），返回完整命令行字符串（交 subprocess.run 直接执行，不经 shell）。"""
+    parts = []
+    for a in argv:
+        if a == "" or re.search(r"""[\s"'*?\[]""", a):
+            parts.append('"' + a.replace('"', '""') + '"')
+        else:
+            parts.append(a)
+    return " ".join(parts)
+
+
+def run_bash(args, **kwargs):
+    """封装 subprocess.run 执行 bash 调用：args[0] 为 "bash" 时，Windows 上换成
+    find_bash() 的绝对路径并把整行经 win_msys_cmdline 转成字符串命令行（CreateProcessW
+    对裸 "bash" 优先命中 System32 的 WSL 启动器；不经 shell）；Linux/macOS 直接传 argv
+    列表。其余关键字参数原样透传 subprocess.run。"""
+    argv = list(args)
+    if _is_windows() and argv and argv[0] == "bash":
+        bash = find_bash()
+        argv[0] = bash if bash else "bash"
+        return subprocess.run(win_msys_cmdline(argv), **kwargs)
+    return subprocess.run(argv, **kwargs)
+
+
+def win_base_env(tmp):
+    """Windows 上须合并进受控 env 的基础系统变量：TEMP/TMP 指向用例临时目录（防 Node
+    os.tmpdir() 解析成 undefined\\temp）；存在时条件透传 SystemRoot / SystemDrive /
+    COMSPEC / ProgramData / WINDIR（防部分工具在假项目内生成 %SystemDrive% 字面缓存
+    目录）。绝不打印、记录这些变量的值。POSIX 返回空字典。"""
+    if not _is_windows():
+        return {}
+    env = {"TEMP": str(tmp), "TMP": str(tmp)}
+    for k in ("SystemRoot", "SystemDrive", "COMSPEC", "ProgramData", "WINDIR"):
+        if os.environ.get(k):
+            env[k] = os.environ[k]
+    return env
+
+
+def mask_posix_base(text, base):
+    """把 text 中 base 的各种路径形态（Windows 原生、正斜杠化、Git Bash 挂载的
+    /c/… 形式、含末尾分隔符与否）统一替换为 <BASE>，供跨平台断言比对（后续
+    test_xplat.py 复用）。"""
+    base = str(base)
+    norm = base.replace("\\", "/").rstrip("/\\")
+    variants = {base, base.rstrip("\\/"), norm, norm.rstrip("/")}
+    m = re.match(r"^([A-Za-z]):/(.*)$", norm)
+    if m:
+        posix = "/{}/{}".format(m.group(1).lower(), m.group(2)).rstrip("/")
+        variants.add(posix)
+        variants.add(posix + "/")
+    out = text
+    for v in sorted((x for x in variants if x), key=len, reverse=True):
+        out = out.replace(v, "<BASE>")
+    return out
