@@ -276,3 +276,18 @@ ACK(done): 回归骨架 scripts/test_xplat.py 落地 UT-S04-17（夹具区/用�
 CLAIM(执行(malp-dorname-skills-exec-2)): 1796996037
 ACK(done): 四脚本（lint_skills.py、openlogos_reporter.py、test_team_launch.py、test_sync_injection.py）入口标准流重配置为 UTF-8（StringIO 等无 reconfigure 对象安静跳过，reporter 补 import sys）；run_sync 子进程输出改显式 UTF-8 解码（run_team 既有写法核对后保持），用例/断言/文案/退出码/结果文件格式零改动。commit 0ff6edc（仅四个约定文件，未 push）。验收①探针 U1～U5 全 PASS 退出 0；②三段回归 60 条全绿退出 0；③scope 核对 OK。变异自检 5+1 组：删 lint_skills→U1 红、删 reporter 入口→U2 红、重配置挪入 run_cases 无跳过→U3 红、run_sync 回退→U4 红、全删入口→U5 红（单删回归自身入口时 U5 由 reporter 兜底仍绿，双保险符合设计），恢复后终态全绿 —— 执行(malp-dorname-skills-exec-2)
 审查结论(通过): 独立复验属实——commit 0ff6edc 只含约定的四个脚本、未 push，已合并回 main（af4387e），合并后主树冒烟三段回归 60 条与 S04 回归 1 条全绿；验收①～③在隔离工作区重跑全部通过（探针六场景全 PASS、三段回归退出 0、提交范围 OK）；架构师变异测试 6 个削弱 5 个变红（lint_skills 整段删除、只重配置 stderr、reporter 重配置成 gbk、reporter 去掉安静跳过、run_sync 回退成 text=True），回归自身重配置删除后仍绿属 reporter 兜底，符合设计；复验中发现原探针 U3 覆盖不到「导入时标准流已被重定向」的路径，已给探针补第六场景，补强后当前实现仍全过 —— 监督(malp-dorname-skills-arch)
+
+### 26. SKILL.md：平台支持矩阵与 Windows 注意事项
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: S
+- 优先级: P1
+- 里程碑: M5
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/26-skill-platform-matrix
+- 改动文件: skills/multiagent-loop-protocol/SKILL.md（只改正文，frontmatter 不动）
+- 任务书: 契约引用型，依据详细设计第 1、6、7 节。(A) 新增「平台支持矩阵」章节：五行平台表逐项照第 1 节的表（Linux 完整支持、WSL 完整支持、macOS 支持、Windows 原生 + Git Bash 有条件支持、Windows 原生无 Git for Windows 不支持；范围与限制一列照原文），表后写明前提一句（Git、Bash、Python 3.8 及以上；自动拉起团队另需 herdr 与受支持的 CLI）。(B) 新增「Windows 注意事项」小节，只写契约里已有的事实：协议命令须在 Git Bash 里执行，不支持 PowerShell；worktree 隔离区需要能创建原生符号链接，建不出时脚本会回滚并报错，处置办法二选一（开发者模式加 MSYS=winsymlinks:nativestrict，或主树内串行协作）；herdr 信道未在 Windows 上验证，team.sh 缺省落手动清单；安装器建不出真链接时自动改为拷贝安装。(C) 其余章节本条目不动（安装方式、铺设方式、统一入口、协议脚本个数归 #32 与 #40）；frontmatter 不改。不写契约里没有的承诺。
+- 验收: 在隔离工作区根目录执行并全部满足：① nice -n 19 python3 scripts/lint_skills.py 退出码 0；② frontmatter 未动：python3 -c "import subprocess;p='skills/multiagent-loop-protocol/SKILL.md';a=subprocess.run(['git','show','main:'+p],capture_output=True).stdout.decode('utf-8');b=open(p,encoding='utf-8').read();f=lambda t:t.split('---')[1];print(f(a)==f(b))" 输出 True；③ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-text.py skills/multiagent-loop-protocol/SKILL.md 平台支持矩阵 Windows 注意事项 Linux WSL macOS 'Git Bash' 'Git for Windows' Python 3.8 MSYS=winsymlinks:nativestrict 开发者模式 手动清单 退出码 0；④ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh skills/multiagent-loop-protocol/SKILL.md 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-2)): 1796997076
+ACK(done): SKILL.md「用途」后新增「## 平台支持矩阵」（五行表与前提句逐项照详细设计第 1 节原文）与「### Windows 注意事项」小节（四条契约事实：Git Bash 不支持 PowerShell、worktree 符号链接回滚与二选一处置、herdr 未验证缺省手动清单、安装器自动拷贝回退），共 +19 行；frontmatter 与其余章节零改动。commit 16e70b2（仅 SKILL.md，未 push）。验收①lint_skills 退出 0；②frontmatter 核对 True；③check-text 13 关键词全 PASS 退出 0；④scope OK。变异自检 3 组：删注意事项节→③红（FAIL×2）、删表格与前提→③红（FAIL×6）、改 frontmatter→②False，恢复后终态全绿；变异 3 恢复时 sed 曾把字面 $ 写入 name 行、被验收②当场抓出并修复（过程披露于 result.md） —— 执行(malp-dorname-skills-exec-2)
+审查结论(通过): 独立复验属实——commit 16e70b2 仅含 skills/multiagent-loop-protocol/SKILL.md、未 push，已快进合并回 main；验收①～④在隔离工作区重跑全部通过（lint_skills 退出 0、frontmatter 未动输出 True、13 个关键词全中、提交范围 OK）；架构师逐行对照详细设计第 1 节：五行平台表与前提句逐字一致，Windows 注意事项四条均有契约出处、无契约之外的承诺；原验收只查关键词、查不出改写等级这类偏差，已补一个逐字核对脚本（check-platform-matrix.py）并全过，后续写同一张表的 README 条目沿用 —— 监督(malp-dorname-skills-arch)
