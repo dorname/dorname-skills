@@ -127,7 +127,15 @@ function main(argv) {
         process.stderr.write(`[malpctl] ${cmd} 缺项目目录参数。\n用法：malpctl ${cmd} <项目目录> [${cmd}.sh 其余参数...]\n`);
         process.exit(2);
       }
-      runScript(`skills/multiagent-loop-protocol/scripts/${cmd}.sh`, argv.slice(1));
+      if (cmd === "sync") {
+        // sync.sh 只接受 --project <目录>：把用法里的 <项目目录> 转成 --project 形式，
+        // 其余参数原样跟在后面（malpctl sync <目录> --dry-run → sync.sh --project <目录> --dry-run）
+        const [project, ...rest] = argv.slice(1);
+        runScript("skills/multiagent-loop-protocol/scripts/sync.sh", ["--project", project, ...rest]);
+      } else {
+        // init.sh 接受位置参数：<项目目录> 原样透传
+        runScript("skills/multiagent-loop-protocol/scripts/init.sh", argv.slice(1));
+      }
       break;
     }
     case "install":

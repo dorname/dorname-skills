@@ -1505,6 +1505,9 @@ def case_UT_S04_40(tmp):
         hits = [l for l in received if f"{sub}.sh" in l]
         assert hits, f"{sub}：假 Bash 未收到 {sub}.sh：{received}"
         assert str(proj) in hits[-1], f"{sub}：应透传项目参数：{hits[-1]}"
+        if sub == "sync":
+            # sync.sh 只认 --project <目录>：malpctl 须把用法里的 <项目目录> 转成这种形式
+            assert "--project" in hits[-1], f"sync：项目目录应转成 --project 形式：{hits[-1]}"
     # 第二种：名为 System32/bash.exe 的候选——WSL 启动器形态被排除，不执行任何脚本
     log.write_bytes(b"")
     sys32 = base / "winbin" / "System32"
