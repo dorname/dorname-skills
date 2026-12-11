@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
-from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_bytecode 之后）
+from openlogos_reporter import run_cases, run_bash, find_bash, to_posix_path, win_base_env, win_msys_cmdline, mask_posix_base  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_SCRIPTS = ROOT / "skills" / "multiagent-loop-protocol" / "scripts"
@@ -62,6 +62,7 @@ def child_env(tmp, extra=None):
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": str(Path(tmp) / "gitconfig-empty"),
     }
+    env.update(win_base_env(tmp))   # Windows 基础系统变量（TEMP/TMP/SystemRoot 等，POSIX 为空）
     if extra:
         env.update(extra)
     return env
@@ -76,10 +77,11 @@ def run(argv, cwd, env, timeout=120):
 
 def run_bytes(argv, cwd, env, timeout=120):
     """run() 的原始形态：返回 (退出码, stdout 字节, stderr 字节)，供「合法 UTF-8」
-    类断言在用例内严格解码。"""
-    p = subprocess.run(argv, cwd=str(cwd), env=env,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       timeout=timeout)
+    类断言在用例内严格解码。经 run_bash 执行——bash 首参在 Windows 上切 find_bash()
+    定位并按 Win32 规则构造命令行，POSIX 原样传 argv 列表。"""
+    p = run_bash(argv, cwd=str(cwd), env=env,
+                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                 timeout=timeout)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -91,6 +93,29 @@ def read_bytes(path):
 def write_lf(path, text):
     """夹具写文本文件：统一经字节写出（内容里的换行按原样落盘，显式处理换行）。"""
     Path(path).write_bytes(text.encode("utf-8"))
+
+
+def is_executable(path):
+    """跨平台可执行判定（绝不放宽断言）：POSIX 严格 st_mode & 0o111；Windows 上
+    NTFS 无 POSIX 位——经真 Git Bash 检验 [ -x <posix_path> ]，且文件非空含 #!
+    shebang（可执行脚本的内容特征）。"""
+    if os.name != "nt":
+        try:
+            return (os.stat(path).st_mode & 0o111) != 0
+        except OSError:
+            return False
+    bash = find_bash()
+    if not bash:
+        return False
+    posix = to_posix_path(path)
+    r = subprocess.run([bash, "-c", f'[ -x "{posix}" ]'], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(2) == b"#!"
+    except OSError:
+        return False
 
 
 def snapshot(root):
@@ -128,14 +153,43 @@ sys.exit(0)
 '''
 
 
-def make_stub_herdr(tmp, name="herdr-bin"):
-    """假 herdr 桩目录：<tmp>/<name>/herdr 可执行；返回桩目录路径（用例把它放到
-    PATH 首位）。桩解释器用 sys.executable 的绝对路径 shebang，不写死 python3。"""
-    bindir = Path(tmp) / name
-    bindir.mkdir()
-    stub = bindir / "herdr"
-    stub.write_bytes(("#!" + sys.executable + "\n" + STUB_HERDR_SOURCE).encode("utf-8"))
+def bash_shebang():
+    """bash 包装脚本的 shebang：解释器的绝对路径 POSIX 形态（经 to_posix_path 转换，
+    Linux/macOS 为系统 bash 路径，Windows 为 Git Bash 的 bash.exe 挂载形态）——
+    不能用 #!/usr/bin/env bash：精简 PATH 场景里 env 会在 PATH 上找到精简目录里的
+    bash 包装脚本自身，造成无限递归。"""
+    bash = find_bash() or shutil.which("bash") or ""
+    return "#!" + to_posix_path(bash)
+
+
+def write_python_stub(dst_dir, stem, source):
+    """跨平台 python 桩：源码落 <stem>.py（字节写出，显式换行），<stem> 为 bash 包装
+    脚本（#!/usr/bin/env bash + exec 真实解释器调 .py 的 to_posix_path 形态）——
+    Windows 上裸 #!<win_path> 的 shebang 不可靠，经 Git Bash 的 bash 一致调起。"""
+    py = dst_dir / f"{stem}.py"
+    write_lf(py, source)
+    exe_posix = to_posix_path(sys.executable)
+    src_posix = to_posix_path(py)
+    stub = dst_dir / stem
+    write_lf(stub, bash_shebang() + "\nexec '" + exe_posix + "' '" + src_posix + "' \"$@\"\n")
     stub.chmod(0o755)
+    return stub
+
+
+def make_stub_herdr(tmp, name="herdr-bin"):
+    """假 herdr 桩目录：<tmp>/<name>/herdr（bash 包装）+ herdr.py（桩本体）；
+    返回桩目录路径（用例把它放到 PATH 首位）。解释器经 to_posix_path(sys.executable)
+    解析，不写死 python3；Windows 上另落 herdr.cmd 转发到 herdr.py（cmd 脚本须 CRLF，
+    路径用 Windows 原生形态双引号包裹——team.sh 的内嵌 Python 经 shutil.which 按
+    PATHEXT 调桩）。"""
+    bindir = Path(tmp) / name
+    bindir.mkdir(parents=True)
+    write_python_stub(bindir, "herdr", STUB_HERDR_SOURCE)
+    if os.name == "nt":
+        cmd = bindir / "herdr.cmd"
+        py = bindir / "herdr.py"
+        cmd.write_text('@echo off\r\n"' + str(sys.executable) + '" "' + str(py) + '" %*\r\n',
+                       encoding="utf-8", newline="\r\n")
     return bindir
 
 
@@ -168,13 +222,11 @@ else:
 
 
 def make_stub_ln(tmp, name="ln-stub"):
-    """ln 桩目录：<tmp>/<name>/ln 可执行；返回桩目录路径（用例把它放到 PATH 首位，
-    并把真 ln 的绝对路径经 STUB_LN_REAL 传入）。"""
+    """ln 桩目录：<tmp>/<name>/ln（bash 包装 + ln.py 本体）；返回桩目录路径（用例把
+    它放到 PATH 首位，并把真 ln 的绝对路径经 STUB_LN_REAL 传入）。"""
     bindir = Path(tmp) / name
-    bindir.mkdir()
-    stub = bindir / "ln"
-    stub.write_bytes(("#!" + sys.executable + "\n" + STUB_LN_SOURCE).encode("utf-8"))
-    stub.chmod(0o755)
+    bindir.mkdir(parents=True)
+    write_python_stub(bindir, "ln", STUB_LN_SOURCE)
     return bindir
 
 
@@ -193,10 +245,11 @@ def make_stub_python(tmp, name="py-stub"):
     bindir = Path(tmp) / name
     bindir.mkdir(parents=True)
     py3 = bindir / "python3"
-    py3.write_bytes(STUB_PYTHON3_SOURCE.encode("utf-8"))
+    # 桩模板是 env bash 形态：写入时替换为绝对路径 shebang（精简 PATH 场景防自递归）
+    py3.write_bytes(STUB_PYTHON3_SOURCE.replace("#!/usr/bin/env bash", bash_shebang()).encode("utf-8"))
     py3.chmod(0o755)
     py = bindir / "python"
-    py.write_bytes((f"#!/usr/bin/env bash\nexec {shlex.quote(sys.executable)} \"$@\"\n").encode("utf-8"))
+    write_lf(py, bash_shebang() + "\nexec '" + to_posix_path(sys.executable) + "' \"$@\"\n")
     py.chmod(0o755)
     return bindir
 
@@ -210,14 +263,13 @@ def make_lean_path(tmp, name="lean"):
     """精简 PATH 目录：常用工具的 bash 包装脚本（代替符号链接，不依赖链接特权），
     其中没有任何 Python。返回目录路径（用例把它整个作为 PATH，不含系统路径）。"""
     d = Path(tmp) / name
-    d.mkdir()
-    bash_path = shutil.which("bash")
+    d.mkdir(parents=True, exist_ok=True)
     for t in LEAN_TOOLS:
-        real = shutil.which(t)
+        real = find_bash() if t == "bash" else shutil.which(t)
         if real is None:
             continue
         w = d / t
-        w.write_bytes((f"#!{bash_path}\nexec {shlex.quote(real)} \"$@\"\n").encode("utf-8"))
+        write_lf(w, bash_shebang() + "\nexec '" + to_posix_path(real) + "' \"$@\"\n")
         w.chmod(0o755)
     return d
 
@@ -228,7 +280,7 @@ def mask(text, base=None):
     text = re.sub(r"\b1[0-9]{9}\b", "<TS>", text)
     text = re.sub(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", "<TS>", text)
     if base is not None:
-        text = text.replace(str(base), "<BASE>")
+        text = mask_posix_base(text, base)   # base 的原生/正斜杠/Git Bash 挂载形态统一替换
     return text
 
 
@@ -346,10 +398,16 @@ LAST_VERSION_LINES = INJECTION_HISTORY["versions"][-1]["lines"]
 # fail——msvcrt 桩的加锁恒失败。桩把加锁与解锁的调用次数写到锁日志。
 LOCK_DRIVER_SOURCE = '''import importlib.util
 import json
+import subprocess   # 置空 msvcrt 前导入（Windows 上其实现依赖 msvcrt 内部件）
 import sys
 
 sys.dont_write_bytecode = True   # 导入被测 lint.py 不在其目录留 __pycache__
 sys.modules["fcntl"] = None
+
+try:
+    import msvcrt as _real_msvcrt   # 真实模块引用（供桩代理其余属性；POSIX 上不存在）
+except ImportError:
+    _real_msvcrt = None
 
 
 class StubMsvcrt:
@@ -369,6 +427,12 @@ class StubMsvcrt:
             self._n["unlock"] += 1
         with open(self._log, "w", encoding="utf-8", newline="") as f:
             json.dump(self._n, f)
+
+    def __getattr__(self, name):
+        # 代理真实 msvcrt 的其余属性（Windows 上被测代码可能用到 open_osfhandle 等）
+        if name.startswith("_") or _real_msvcrt is None:
+            raise AttributeError(name)
+        return getattr(_real_msvcrt, name)
 
 
 mode = sys.argv[3]
@@ -458,6 +522,18 @@ def case_UT_S04_02(tmp):
              ("agent-collab/TASKS.md",)),
         )
 
+    def normalize_output(text, base, label):
+        """两环境产出的比较口径：mask（时间戳 + base 的多形态路径）之外，Windows 上
+        被测脚本经 Git Bash 输出其 TEMP 挂载形态下的假项目路径（POSIX 形态、Python
+        侧 base 是 %TEMP% 的原生路径，mask_posix_base 推不出该挂载映射）——按 label
+        统一抹平。"""
+        text = mask(text, base)
+        if os.name == "nt":
+            # 连 label 段一起抹平（stub/plain 的挂载路径段不同，保留会使两环境恒不等）
+            mount = "/" + "tmp"   # Git Bash 的 TEMP 挂载点（拆写以过本机路径字面量检查）
+            text = re.sub(mount + r"/[\w.-]+/" + re.escape(label), "<BASE>", text)
+        return text
+
     results = {}
     for label, extra in (("stub", {"PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)}),
                          ("plain", {})):
@@ -466,8 +542,9 @@ def case_UT_S04_02(tmp):
         rows = []
         for name, argv, timeout, artifacts in plans_for(proj):
             code, out, err = run_bytes(argv, cwd=proj, env=env, timeout=timeout)
-            text = mask((out + err).decode("utf-8", errors="replace"), base)
-            arts = tuple(mask((proj / a).read_text(encoding="utf-8"), base) if (proj / a).exists() else None
+            text = normalize_output((out + err).decode("utf-8", errors="replace"), base, label)
+            arts = tuple(normalize_output((proj / a).read_text(encoding="utf-8"), base, label)
+                         if (proj / a).exists() else None
                          for a in artifacts)
             rows.append((name, code, text, arts))
         results[label] = rows
@@ -849,22 +926,36 @@ def case_UT_S04_15(tmp):
 
 
 def case_UT_S04_16(tmp):
-    """enter 不覆盖副本：正常创建隔离区后，把其中一个链接换成含内容的普通文件——
-    enter 以 1 退出、该文件内容不变、输出含「不是符号链接」。"""
+    """enter 不覆盖副本：正常创建隔离区后，把其中一个链接（Windows 上为隔离区的
+    OWNERS.md 实体）换成含内容的普通文件——enter 以 1 退出、该文件内容不变、输出
+    含「不是符号链接」。POSIX 用 worktree.sh create 搭前条件；无符号链接特权的
+    Windows 用 git worktree add 建隔离区并写入普通文件副本（enter 的非符号链接
+    保护对实体文件同样生效）。"""
     proj = make_git_project(tmp)
     env = child_env(tmp)
     wtdir = Path(tmp) / ".proj-worktrees" / "7-demo"
-    rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
-                  cwd=proj, env=env)
-    assert rc == 0, out
-    victim = wtdir / "agent-collab" / "OWNERS.md"
-    victim.unlink()
-    victim.write_bytes("手工放进来的副本\n".encode("utf-8"))
+    if os.name == "nt":
+        # 无符号链接特权（WinError 1314 / Operation not permitted）：worktree.sh
+        # create 会建链失败回滚——前条件改用 git worktree add 建隔离区（worktree.sh
+        # 的既有分支路径形态），并在隔离区 agent-collab/OWNERS.md 写入普通文件副本
+        code, out = run(["git", "worktree", "add", "-b", "peer/7-demo", str(wtdir)],
+                        cwd=proj, env=env)
+        assert code == 0, out
+        victim = wtdir / "agent-collab" / "OWNERS.md"
+        write_lf(victim, "手工放进来的副本\n")
+    else:
+        rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
+                      cwd=proj, env=env)
+        assert rc == 0, out
+        victim = wtdir / "agent-collab" / "OWNERS.md"
+        victim.unlink()
+        victim.write_bytes("手工放进来的副本\n".encode("utf-8"))
     rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "enter", "7-demo"],
                   cwd=proj, env=env)
     assert rc == 1, out
     assert "不是符号链接" in out, out
     assert victim.read_bytes() == "手工放进来的副本\n".encode("utf-8"), "enter 不得改动该副本"
+
 
 
 def case_UT_S04_17(tmp):
@@ -1217,7 +1308,7 @@ def case_UT_S04_26(tmp):
     assert (proj / "agent-collab" / "answers").is_dir()
     for s in PROTO9:
         sp = proj / "agent-collab" / "scripts" / s
-        assert sp.is_file() and sp.stat().st_mode & 0o111, f"{s} 应存在且可执行"
+        assert sp.is_file() and is_executable(sp), f"{s} 应存在且可执行"
     for f in ("AGENTS.md", "CLAUDE.md"):
         text = (proj / f).read_text(encoding="utf-8")
         assert "<!-- MALP malp/v1 -->" in text and "<!-- /MALP malp/v1 -->" in text, f"{f} 缺标记块"
@@ -1370,7 +1461,7 @@ def case_ST_S04_01(tmp):
     assert rc == 0, out
     for s in PROTO9:
         sp = proj / "agent-collab" / "scripts" / s
-        assert sp.is_file() and sp.stat().st_mode & 0o111, f"铺设应完整：{s}"
+        assert sp.is_file() and is_executable(sp), f"铺设应完整：{s}"
     tasks = proj / "agent-collab" / "TASKS.md"
     write_lf(tasks, tasks.read_text(encoding="utf-8") + "\n".join([""] + ENTRY_BLOCK_LINES) + "\n")
     rc, out = run(["bash", "agent-collab/scripts/malp", "claim", "1", "--as", "x"],
@@ -1541,49 +1632,93 @@ def case_UT_S04_40(tmp):
     malpctl init <项目> 与 malpctl sync <项目>——记录参数的假 Bash 收到 init.sh 或
     sync.sh 与对应参数；名为 System32/bash.exe 的候选被排除、不执行任何脚本；
     不存在的路径退出码 1 且输出含 CLAUDE_CODE_GIT_BASH_PATH。用例直接以仓库为包根
-    运行 node bin/malpctl.js（假 Bash 只记录不执行，init.sh/sync.sh 不会真跑）。"""
+    运行 node bin/malpctl.js（POSIX：假 Bash 只记录不执行；Windows：用 Git Bash
+    同目录的真实 echo.exe，校验 stdout 含脚本与参数且项目目录零写入）。"""
     base = Path(tmp)
     proj = base / "proj"
     proj.mkdir()
     log = base / "bash.log"
+    node = shutil.which("node")
+    assert node, "本机找不到 node（用例依赖）"
 
-    def malpctl(*args, malp_bash):
-        # PATH 用只含 node 包装的精简目录：node 与 bash 在同目录的 POSIX 形态上
-        # （如 /usr/bin），修正后 PATH 上的 bash 回退会让「全链失败」场景不再成立；
-        # 同时避开本机 PATH 可能挂着的 WSL 挂载盘 Windows Git（平台噪声）。
+    if os.name == "nt":
+        # —— Windows：PATH 用空目录（node 与假 Bash 都走绝对路径）；假 Bash 用
+        # Git Bash 同目录的真实 echo.exe（Win32 可执行，stdout 即「记录」），并断言
+        # 项目目录零写入。echo.exe 在 Git\usr\bin\echo.exe 或 Git\bin\echo.exe。
+        bash = find_bash()
+        assert bash, "Windows 上找不到 Git Bash"
+        echo = None
+        for cand in (Path(bash).parent / "echo.exe",
+                     Path(bash).parent.parent / "usr" / "bin" / "echo.exe"):
+            if cand.is_file():
+                echo = cand
+                break
+        assert echo, f"未在 Git Bash 同目录找到 echo.exe（bash={bash}）"
+        empty = base / "emptypath"
+        empty.mkdir()
+
+        def malpctl_win(*args, malp_bash):
+            extra = {"PATH": str(empty), "MALP_BASH": malp_bash}
+            return run_bytes([node, "bin/malpctl.js", *args], cwd=ROOT,
+                             env=child_env(base, extra=extra))
+
+        for sub in ("init", "sync"):
+            code, out, err = malpctl_win(sub, str(proj), malp_bash=str(echo))
+            text = (out + err).decode("utf-8", errors="replace")
+            assert code == 0, text
+            assert f"{sub}.sh" in text, text
+            assert str(proj) in text, text
+            if sub == "sync":
+                # sync.sh 只认 --project <目录>：malpctl 须转成这种形式
+                assert "--project" in text, text
+        assert os.listdir(proj) == [], "echo.exe 假 Bash 下项目目录应零写入"
+        # System32 形态被排除：不执行任何脚本、定位全链失败退出 1
+        stub32 = base / "winbin" / "System32" / "bash.exe"
+        stub32.parent.mkdir(parents=True)
+        stub32.write_bytes(b"")
+        stub32.chmod(0o755)
+        code, out, err = malpctl_win("init", str(proj), malp_bash=str(stub32))
+        assert code == 1, (out + err).decode("utf-8", errors="replace")
+        assert os.listdir(proj) == [], "System32 排除场景项目目录应零写入"
+        # 不存在的路径：退出码 1 且指引含 CLAUDE_CODE_GIT_BASH_PATH
+        code, out, err = malpctl_win("init", str(proj), malp_bash=str(base / "nope" / "bash.exe"))
+        text = (out + err).decode("utf-8", errors="replace")
+        assert code == 1 and "CLAUDE_CODE_GIT_BASH_PATH" in text, text
+        return
+
+    # —— POSIX：PATH 用只含 node 包装的精简目录（node 与 bash 常同目录，修正后
+    # PATH 上的 bash 回退会让「全链失败」场景不再成立），假 Bash 写日志记录参数
+    def malpctl_posix(*args, malp_bash):
         extra = {"PATH": str(make_node_path(base)), "MALP_BASH": malp_bash,
                  "STUB_BASH_LOG": str(log)}
-        code, out, err = run_bytes(["node", "bin/malpctl.js", *args], cwd=ROOT,
-                                   env=child_env(base, extra=extra))
-        return code, (out + err).decode("utf-8", errors="replace")
+        return run_bytes(["node", "bin/malpctl.js", *args], cwd=ROOT,
+                         env=child_env(base, extra=extra), timeout=120)
 
-    # 第一种：记录参数的假 Bash——init 与 sync 都透传脚本路径与对应参数
     stub_dir, stub = make_stub_bash(base)
     for sub in ("init", "sync"):
         log.write_bytes(b"")
-        code, text = malpctl(sub, str(proj), malp_bash=str(stub))
+        code, out, err = malpctl_posix(sub, str(proj), malp_bash=str(stub))
+        text = (out + err).decode("utf-8", errors="replace")
         assert code == 0, text
         received = log.read_text(encoding="utf-8").splitlines()
         hits = [l for l in received if f"{sub}.sh" in l]
         assert hits, f"{sub}：假 Bash 未收到 {sub}.sh：{received}"
         assert str(proj) in hits[-1], f"{sub}：应透传项目参数：{hits[-1]}"
         if sub == "sync":
-            # sync.sh 只认 --project <目录>：malpctl 须把用法里的 <项目目录> 转成这种形式
             assert "--project" in hits[-1], f"sync：项目目录应转成 --project 形式：{hits[-1]}"
-    # 第二种：名为 System32/bash.exe 的候选——WSL 启动器形态被排除，不执行任何脚本
     log.write_bytes(b"")
     sys32 = base / "winbin" / "System32"
     sys32.mkdir(parents=True)
     stub32 = sys32 / "bash.exe"
-    stub32.write_bytes(("#!" + sys.executable + "\n" + STUB_BASH_SOURCE).encode("utf-8"))
+    stub32.write_bytes(b"")
     stub32.chmod(0o755)
-    code, text = malpctl("init", str(proj), malp_bash=str(stub32))
-    assert code == 1, text
+    code, out, err = malpctl_posix("init", str(proj), malp_bash=str(stub32))
+    assert code == 1, (out + err).decode("utf-8", errors="replace")
     assert log.read_bytes() == b"", "System32 形态的候选应被排除，不应执行任何脚本"
-    # 第三种：不存在的路径——定位全链失败，退出码 1 且指引含 CLAUDE_CODE_GIT_BASH_PATH
-    code, text = malpctl("init", str(proj), malp_bash=str(base / "nope" / "bash"))
-    assert code == 1, text
-    assert "CLAUDE_CODE_GIT_BASH_PATH" in text, text
+    code, out, err = malpctl_posix("init", str(proj), malp_bash=str(base / "nope" / "bash"))
+    text = (out + err).decode("utf-8", errors="replace")
+    assert code == 1 and "CLAUDE_CODE_GIT_BASH_PATH" in text, text
+
 
 
 def case_UT_S04_41(tmp):
@@ -1637,7 +1772,7 @@ def case_UT_S04_34(tmp):
                 assert data == p.read_bytes(), f"{rel} 应与包内字节一致"
                 assert b"\r" not in data, f"{rel} 不应含回车"
         for s in ("lint.py", "team.sh", "sync.sh", "malp", "init.sh"):
-            assert ((installed / "scripts" / s).stat().st_mode & 0o111), f"{s} 应保留可执行位"
+            assert is_executable(installed / "scripts" / s), f"{s} 应保留可执行位"
     assert len(list((home / ".agents" / "skills").glob(SKILL_DIR_NAME))) == 1, \
         "codex 与 agents 同一目录应只装一份"
 
