@@ -1,0 +1,57 @@
+# MALP（malp/v1）持续集成：三平台运行四段预跑回归（add-cross-platform-npm 详细设计第 13 节）。
+# 矩阵覆盖 ubuntu-latest、macos-latest、windows-latest；fail-fast: false 让三平台均产出
+# 完整证据；任一脚本失败即红。工作流不做任何提交动作——改写的验收结果文件
+# logos/resources/verify/test-results.jsonl 不提交（持续集成只产出证据，不入库）。
+# 运行步骤不假设 python3 存在：在 bash 里按协议一致的探活顺序（python3 → python →
+# py -3，真实执行 -c 'import sys' </dev/null 为准）解析出 Python 3，再逐个执行脚本。
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  regression:
+    name: pre-run regressions (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ">=3.11"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ">=20"
+
+      - name: Run pre-run regressions
+        shell: bash
+        run: |
+          set -e
+          # 按协议一致的探活顺序解析 Python 3：python3 → python → py -3（真实执行为准，
+          # 商店占位桩等非 0 退出的候选自然跳过）
+          PY=""
+          for cand in python3 python "py -3"; do
+            if $cand -c 'import sys' </dev/null >/dev/null 2>&1; then
+              PY="$cand"
+              break
+            fi
+          done
+          if [ -z "$PY" ]; then
+            echo "::error::未找到可执行的 Python 3（已尝试 python3、python、py -3）——请安装 Python 3.8 及以上"
+            exit 1
+          fi
+          echo "使用 Python：$PY"
+          # 四段预跑回归，任一失败即红（set -e）
+          $PY scripts/lint_skills.py
+          $PY scripts/test_team_launch.py
+          $PY scripts/test_sync_injection.py
+          $PY scripts/test_xplat.py

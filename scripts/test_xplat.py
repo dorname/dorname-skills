@@ -1772,6 +1772,36 @@ def case_UT_S04_43(tmp):
 
 
 # 打包检查（pack-check 与 npm run pack:check 已由 #37 落地）
+
+def case_UT_S04_44(tmp):
+    """持续集成工作流：读 .github/workflows/ci.yml——文件存在且纯 LF；矩阵含
+    ubuntu-latest、macos-latest、windows-latest（fail-fast: false）；显式 shell: bash；
+    四个预跑脚本按顺序出现在步骤里，探活顺序与协议一致（python3 → python → py -3，
+    真实执行 -c 'import sys'）；不含任何 git commit / git push 动作。纯文本与正则核对，
+    不 import yaml。"""
+    p = ROOT / ".github" / "workflows" / "ci.yml"
+    assert p.exists(), ".github/workflows/ci.yml 应存在"
+    data = p.read_bytes()
+    assert b"\r" not in data, "工作流文件应为纯 LF"
+    text = data.decode("utf-8")
+    # 矩阵断言锚定矩阵行本身（文件头注释里也可能出现平台名字面量，子串断言会被稀释）
+    assert re.search(r"os:\s*\[ubuntu-latest,\s*macos-latest,\s*windows-latest\]", text), \
+        "矩阵应含三平台（os: [ubuntu-latest, macos-latest, windows-latest]）"
+    assert "fail-fast: false" in text, "三平台应均产出完整证据（fail-fast: false）"
+    assert "shell: bash" in text, "步骤应显式指定 shell: bash"
+    for kw in ("actions/checkout@v4", "actions/setup-python@v5", "actions/setup-node@v4"):
+        assert kw in text, f"应使用 {kw}"
+    scripts = ("lint_skills.py", "test_team_launch.py", "test_sync_injection.py", "test_xplat.py")
+    order = [text.index(f"scripts/{s}") for s in scripts]
+    assert order == sorted(order), f"四个预跑脚本应按预跑顺序出现：{list(zip(scripts, order))}"
+    # 探活顺序与协议一致：python3 → python → py -3（真实执行 -c 'import sys' 为准）——
+    # 锚定探活循环行本身（注释里的顺序说明不参与判定）
+    assert "-c 'import sys'" in text and 'for cand in python3 python "py -3"; do' in text, \
+        "探活循环应为 python3 → python → py -3（真实执行 -c 'import sys' 为准）"
+    assert "set -e" in text, "任一脚本失败即红（set -e）"
+    assert not re.search(r"git\s+(commit|push)", text), "工作流不得含 git commit / git push 动作"
+
+
 # 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
@@ -1876,6 +1906,7 @@ CASES = [
     ("UT-S04-41", case_UT_S04_41),
     ("UT-S04-42", case_UT_S04_42),
     ("UT-S04-43", case_UT_S04_43),
+    ("UT-S04-44", case_UT_S04_44),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
     ("ST-S04-01", case_ST_S04_01),
