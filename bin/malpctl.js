@@ -11,7 +11,11 @@
 //   uninstall [--agent ...]
 //       只删除带本渠道溯源标记的技能目录。
 //   doctor
-//       本版本只保留分发入口，打印「尚未实现，见帮助」并以 1 退出，不产生任何副作用。
+//       只读诊断：依次输出平台与支持等级（详细设计第 1 节的等级表）、Node 版本、Git 与
+//       各 CLI 是否可用、Bash 的解析结果（Windows 上不是 Git Bash 时给出设置建议）、
+//       python3 / python / py -3 逐个真实执行的探活（带子进程超时；商店占位桩的引导文本
+//       不进诊断输出，明确标为不可用）、各技能目录的安装状态。恒以 0 退出，全程不写
+//       任何文件；未知/多余参数忽略。
 //   version / help / --help / -h
 //       打印版本 / 用法；无参数时同样打印用法（退出码与 help 相同，为 0）；
 //       未知子命令打印用法并以 2 退出。无参数不会隐式安装。
@@ -40,7 +44,7 @@ function usage() {
     "                                      安装技能到各 agent 的个人技能目录并写溯源标记",
     "                                      （缺省按本机已有目录推断；已有无标记目录须 --force 整体备份后覆盖）",
     "  uninstall [--agent 名字[,名字...]]  卸载本渠道安装的技能目录（缺省按全部渠道查找）",
-    "  doctor                              只读诊断（本版本尚未实现）",
+    "  doctor                              只读诊断（平台、Node、Git/CLI/Bash/Python 探活、安装状态）",
     "  version                             打印版本",
     "  help / --help                       打印本用法（无参数时同样打印）",
   ].join("\n");
@@ -388,6 +392,89 @@ function cmdUninstall(args) {
   }
 }
 
+function platformSupport() {
+  // 平台与支持等级（详细设计第 1 节的等级表；不写契约之外的行）
+  if (process.platform === "linux") {
+    let wsl = false;
+    try {
+      wsl = fs.readFileSync("/proc/version", "utf-8").toLowerCase().includes("microsoft");
+    } catch { /* 读不到 /proc/version：按原生 Linux 处理 */ }
+    return wsl ? "WSL（完整支持）" : "Linux（完整支持）";
+  }
+  if (process.platform === "darwin") return "macOS（支持）";
+  if (process.platform === "win32") {
+    const bash = locateBash();
+    const gitBash = bash !== null && /git/i.test(bash);
+    return gitBash ? "Windows 原生 + Git Bash（有条件支持）"
+                   : "Windows 原生，无 Git for Windows（不支持）";
+  }
+  return `${process.platform}（未知平台）`;
+}
+
+function probeCmd(argv, timeoutMs) {
+  // 真实执行一次探活，带子进程超时；stdout/stderr 一律捕获不透传——占位桩的引导文本
+  // 不得混进诊断输出。占位桩判定：Windows 真实形态以 cmd 层 9009 退出，bash 形态下
+  // 退出码被截断（9009 & 0xFF = 49），故同时以引导文本关键词判定；文本本身不进输出，
+  // 只标「不可用（Windows 商店占位桩）」。
+  const r = spawnSync(argv[0], argv.slice(1), { timeout: timeoutMs || 10000, encoding: "utf-8" });
+  if (r.error) return { ok: false, stub: false };
+  if (r.status === 0) return { ok: true, stub: false };
+  const text = `${r.stdout || ""}\n${r.stderr || ""}`;
+  const stub = r.status === 9009 || /Python was not found|Microsoft Store/i.test(text);
+  return { ok: false, stub };
+}
+
+function cmdDoctor(args) {
+  // 只读诊断（详细设计第 1、12 节）：恒以 0 退出，全程不写任何文件；未知/多余参数忽略
+  void args;
+  const out = [];
+  out.push(`[malpctl] 平台与支持等级：${platformSupport()}`);
+  out.push(`[malpctl] Node 版本：${process.version}`);
+  // Git 与各 CLI 是否可用：真实执行一次 --version，退出码为准
+  const cli = [];
+  for (const [name, argv] of [["Git", ["git", "--version"]],
+                              ["claude", ["claude", "--version"]],
+                              ["codex", ["codex", "--version"]],
+                              ["gemini", ["gemini", "--version"]]]) {
+    cli.push(`${name}：${probeCmd(argv).ok ? "可用" : "不可用"}`);
+  }
+  out.push(`[malpctl] Git 与各 CLI：${cli.join("；")}`);
+  // Bash 的解析结果（复用 locateBash 的定位顺序）；Windows 上不是 Git Bash 时给设置建议
+  const bash = locateBash();
+  if (bash === null) {
+    out.push("[malpctl] Bash：未找到——可设置 MALP_BASH 或 CLAUDE_CODE_GIT_BASH_PATH 指向 bash（Windows 为 bash.exe）");
+  } else if (process.platform === "win32" && !/git/i.test(bash)) {
+    out.push(`[malpctl] Bash：${bash}（不是 Git Bash——建议设置 CLAUDE_CODE_GIT_BASH_PATH 指向 Git Bash 的 bash.exe）`);
+  } else {
+    out.push(`[malpctl] Bash：${bash}`);
+  }
+  // Python 探活：python3、python、py -3 逐个真实执行；占位桩明确标为不可用
+  const py = [];
+  for (const argv of [["python3", "-c", "import sys"],
+                      ["python", "-c", "import sys"],
+                      ["py", "-3", "-c", "import sys"]]) {
+    const r = probeCmd(argv);
+    const label = argv[0] === "py" ? "py -3" : argv[0];
+    py.push(r.ok ? `${label}：可用` : `${label}：不可用${r.stub ? "（Windows 商店占位桩）" : ""}`);
+  }
+  out.push(`[malpctl] Python 探活：${py.join("；")}`);
+  // 各技能目录的安装状态（codex 与 agents 同目录，只报一份）
+  const home = resolveHome();
+  const seen = new Set();
+  for (const [name, root] of Object.entries(AGENT_ROOTS)) {
+    if (seen.has(root)) continue;
+    seen.add(root);
+    const dst = path.join(home, root, SKILL_NAME);
+    let state;
+    if (!pathExists(dst)) state = "未安装";
+    else if (readOwnMarker(path.join(dst, MARKER))) state = "已安装（本渠道）";
+    else state = "已存在目录但无本渠道有效标记";
+    out.push(`[malpctl] 技能目录 ${root}/${SKILL_NAME}（${name}）：${state}`);
+  }
+  process.stdout.write(out.join("\n") + "\n");
+  // 恒以 0 退出：不设置非零 exitCode，全程只读零落盘
+}
+
 function main(argv) {
   const cmd = argv[0];
   if (!cmd) {
@@ -419,9 +506,7 @@ function main(argv) {
       cmdUninstall(argv.slice(1));
       break;
     case "doctor":
-      // 分发入口占位：只打印一句提示，不产生任何副作用（实现归后续条目）
-      process.stdout.write(`[malpctl] ${cmd} 尚未实现，见帮助（malpctl help）。\n`);
-      process.exit(1);
+      cmdDoctor(argv.slice(1));
       break;
     case "version":
       process.stdout.write(`malpctl ${readVersion()}\n`);

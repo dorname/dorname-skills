@@ -1711,6 +1711,37 @@ def case_UT_S04_45(tmp):
 
 # 二、场景测试（ST-S04-01 由 #29 落地；ST-S04-02、ST-S04-03 为 [manual]，不进本回归）
 
+def case_UT_S04_39(tmp):
+    """malpctl doctor 只读诊断：PATH 首位是解释器桩目录、临时 HOME（HOME 与
+    USERPROFILE 同设）——输出含平台与支持等级、Node 版本、每个 Python 候选的探活
+    结果（python3 标为不可用、真实解释器标为可用）、Bash 解析结果、技能安装状态；
+    退出码 0；没有文件被写入；商店占位桩的引导文本不混进诊断输出；未知/多余参数
+    恒以 0 退出。"""
+    stubdir = make_stub_python(Path(tmp))
+    home = Path(tmp) / "home"
+    home.mkdir()
+    env = child_env(tmp, extra={"PATH": str(stubdir) + os.pathsep + os.environ.get("PATH", os.defpath),
+                                "HOME": str(home), "USERPROFILE": str(home)})
+    code, out, err = run_bytes(["node", "bin/malpctl.js", "doctor"], cwd=ROOT, env=env, timeout=120)
+    text = (out + err).decode("utf-8")
+    assert code == 0, text
+    assert "平台与支持等级" in text, text
+    assert "Node 版本" in text and re.search(r"v\d+\.\d+", text), text
+    assert "python3：不可用" in text, text
+    assert "python：可用" in text, text
+    assert "py -3：不可用" in text, text
+    assert "Windows 商店占位桩" in text, "占位桩应明确标为不可用"
+    assert "Python was not found" not in text, "占位桩引导文本不得混进诊断输出"
+    assert "Bash：" in text, text
+    for root in (".claude/skills", ".agents/skills", ".gemini/skills", ".cursor/skills", ".config/opencode/skills"):
+        assert root in text, f"技能安装状态缺 {root}：{text}"
+    assert "未安装" in text, text
+    assert list(home.rglob("*")) == [], f"doctor 不应写任何文件：{list(home.rglob('*'))}"
+    code2, out2, err2 = run_bytes(["node", "bin/malpctl.js", "doctor", "--whatever", "x"],
+                                  cwd=ROOT, env=env, timeout=120)
+    assert code2 == 0, (out2 + err2).decode("utf-8")
+
+
 CASES = [
     ("UT-S04-01", case_UT_S04_01),
     ("UT-S04-02", case_UT_S04_02),
@@ -1749,6 +1780,7 @@ CASES = [
     ("UT-S04-36", case_UT_S04_36),
     ("UT-S04-37", case_UT_S04_37),
     ("UT-S04-38", case_UT_S04_38),
+    ("UT-S04-39", case_UT_S04_39),
     ("UT-S04-40", case_UT_S04_40),
     ("UT-S04-41", case_UT_S04_41),
     ("UT-S04-45", case_UT_S04_45),
