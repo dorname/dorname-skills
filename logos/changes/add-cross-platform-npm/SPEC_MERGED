@@ -55,7 +55,8 @@
       "UT-S04-42",
       "UT-S04-43",
       "UT-S04-44",
-      "UT-S04-45"
+      "UT-S04-45",
+      "UT-S04-46"
     ],
     "removed_test_ids": [],
     "targets": [
@@ -67,14 +68,15 @@
       {
         "target_path": "logos/resources/test/core-S04-test-cases.md",
         "before_sha256": null,
-        "after_sha256": "7115c6c8f65d08034da4b0e460453f8ae49d5ccecb4733c502ccc359b7dc0f1a"
+        "after_sha256": "0df6e30c246f024833cf870a3eb47c58354ea5a7d0afe70d16543fc293a02e63"
       }
     ],
-    "sha256": "sha256:aadc1f85ce5fa78d3327f0c7ab0d1011374bb5d31d5a36917df41d7b20e7daa9"
+    "sha256": "sha256:ec99a1435d773c05b5295c1e44e824c497562fb12682aafaf6d1405a4c52f7a4"
   },
   "merge_baseline": {
     "schema": "openlogos/merge-baseline@1",
-    "delta_digest": "sha256:871ae7c0ce5621e8302058895fba04ff8c24458de3fb01abcbeda6289397f135",
+    "delta_digest": "sha256:f7bf51d45286770e026737be416a75ec9dcc0d810d9f0f1bc1210031cb977cec",
+    "prototypes": [],
     "targets": [
       {
         "path": "logos/resources/test/core-S03-test-cases.md",
@@ -89,10 +91,22 @@
         "path": "logos/resources/test/core-S04-test-cases.md",
         "mode": "CREATE",
         "before": null,
-        "after_sha256": "7115c6c8f65d08034da4b0e460453f8ae49d5ccecb4733c502ccc359b7dc0f1a"
+        "after_sha256": "0df6e30c246f024833cf870a3eb47c58354ea5a7d0afe70d16543fc293a02e63"
       }
-    ],
-    "prototypes": []
+    ]
   },
-  "amendments": []
+  "amendments": [
+    {
+      "amended_at": "2026-12-11T12:40:31.872Z",
+      "previous_delta_digest": "sha256:871ae7c0ce5621e8302058895fba04ff8c24458de3fb01abcbeda6289397f135",
+      "delta_digest": "sha256:f7bf51d45286770e026737be416a75ec9dcc0d810d9f0f1bc1210031cb977cec",
+      "targets_recomposed": [
+        "logos/resources/test/core-S03-test-cases.md",
+        "logos/resources/test/core-S04-test-cases.md"
+      ],
+      "targets_added": [],
+      "targets_restored": [],
+      "invalidated_markers": []
+    }
+  ]
 }

@@ -2,7 +2,7 @@
   "slices": [
     {
       "slice_id": "slice-01-xplat-runtime",
-      "task_text": "切片 1：跨平台运行层——让协议脚本在 Windows 的 Git Bash 下跑得起来，在 macOS 上不依赖 GNU 扩展。改动：team.sh、sync.sh、permissions.sh 各内嵌同一份 malp_find_python（发现顺序 MALP_PYTHON → python3 → python → py -3，以真实执行为准，四份逐字一致），内嵌 Python 一律设 PYTHONIOENCODING=utf-8 并加 -X utf8；lint.py、lint_skills.py、openlogos_reporter.py 与既有两套回归在入口把标准流重配置为 UTF-8，读子进程文本时显式按 UTF-8 解码；协议写文本文件时保留目标文件原有换行风格、新文件用 LF（lint.py 的原子写、答案文件、归档追加，sync.sh 内嵌 Python 对指令文件的读写与新建，permissions.sh 对 settings.json 与 config.toml，team.sh 的状态文件）；仓库 .gitattributes 增加自有区块统一 LF；lint.py 在没有 fcntl 时改用 msvcrt 锁（等待上限 120 秒，可由 MALP_LOCK_WAIT 覆盖；沿用主流程分发处统一加锁的结构，临界区内不得再次加锁；两者都没有才警告降级）；worktree.sh 建链后校验真符号链接，建不出就回滚隔离区与分支并以 1 退出，enter 遇到不是符号链接的既有条目不覆盖；install.sh 建不出真链接时自动回退为带溯源标记的拷贝，拷贝安装逐文件一致时跳过、不一致时备份后重装；team.sh 用法说明补全模型、承载位置、锚点、命名前缀各参数并注明 --goal 可省略，--exec-model 空项判定去掉冗余分支，回滚与停止路径的异常提示区分状态文件无法解析与其他异常。新增回归 scripts/test_xplat.py（经共享 runner scripts/openlogos_reporter.py 上报），logos/logos.config.json 的 verify.pre_run_command 追加第四段 python3 scripts/test_xplat.py；SKILL.md 补平台支持矩阵与 Windows 注意事项。同步 UT/ST + reporter（覆盖 UT-S04-07、UT-S04-08、UT-S04-09、UT-S04-10、UT-S04-11、UT-S04-12、UT-S04-13、UT-S04-14、UT-S04-15、UT-S04-16、UT-S04-17、UT-S04-18、UT-S04-19、UT-S04-21、UT-S04-22、UT-S04-23、UT-S04-45）。删后续自检：六维评分 9 分（影响范围 2、行为复杂度 2、契约变化 1、测试规模 2、风险等级 1、不确定性 1）达大任务，按三条能力线纵向切；本片删掉后两片后，S01 到 S03 与本片的 S04 用例不依赖统一入口、铺设脚本与 Node，可独立过验收；产出端到端可观察：在 GBK 环境、python3 占位桩、链接桩三种条件下协议脚本仍按预期工作，账本与指令文件的换行不被翻转。",
+      "task_text": "切片 1：跨平台运行层——让协议脚本在 Windows 的 Git Bash 下跑得起来，在 macOS 上不依赖 GNU 扩展。改动：team.sh、sync.sh、permissions.sh 各内嵌同一份 malp_find_python（发现顺序 MALP_PYTHON → python3 → python → py -3，以真实执行为准，四份逐字一致），内嵌 Python 一律设 PYTHONIOENCODING=utf-8 并加 -X utf8；lint.py、lint_skills.py、openlogos_reporter.py 与既有两套回归在入口把标准流重配置为 UTF-8，读子进程文本时显式按 UTF-8 解码；协议写文本文件时保留目标文件原有换行风格、新文件用 LF（lint.py 的原子写、答案文件、归档追加，sync.sh 内嵌 Python 对指令文件的读写与新建，permissions.sh 对 settings.json 与 config.toml，team.sh 的状态文件）；仓库 .gitattributes 增加自有区块统一 LF；lint.py 在没有 fcntl 时改用 msvcrt 锁（等待上限 120 秒，可由 MALP_LOCK_WAIT 覆盖；沿用主流程分发处统一加锁的结构，临界区内不得再次加锁；两者都没有才警告降级）；worktree.sh 建链后校验真符号链接，建不出就回滚隔离区与分支并以 1 退出，enter 遇到不是符号链接的既有条目不覆盖；install.sh 建不出真链接时自动回退为带溯源标记的拷贝，拷贝安装逐文件一致时跳过、不一致时备份后重装，发现自己位于已安装的技能副本内（技能根目录带溯源标记）时拒绝运行并提示用 malpctl install 升级或到源仓库运行；team.sh 用法说明补全模型、承载位置、锚点、命名前缀各参数并注明 --goal 可省略，--exec-model 空项判定去掉冗余分支，回滚与停止路径的异常提示区分状态文件无法解析与其他异常。新增回归 scripts/test_xplat.py（经共享 runner scripts/openlogos_reporter.py 上报），logos/logos.config.json 的 verify.pre_run_command 追加第四段 python3 scripts/test_xplat.py；SKILL.md 补平台支持矩阵与 Windows 注意事项。同步 UT/ST + reporter（覆盖 UT-S04-07、UT-S04-08、UT-S04-09、UT-S04-10、UT-S04-11、UT-S04-12、UT-S04-13、UT-S04-14、UT-S04-15、UT-S04-16、UT-S04-17、UT-S04-18、UT-S04-19、UT-S04-21、UT-S04-22、UT-S04-23、UT-S04-45、UT-S04-46）。删后续自检：六维评分 9 分（影响范围 2、行为复杂度 2、契约变化 1、测试规模 2、风险等级 1、不确定性 1）达大任务，按三条能力线纵向切；本片删掉后两片后，S01 到 S03 与本片的 S04 用例不依赖统一入口、铺设脚本与 Node，可独立过验收；产出端到端可观察：在 GBK 环境、python3 占位桩、链接桩三种条件下协议脚本仍按预期工作，账本与指令文件的换行不被翻转。",
       "owned_test_ids": [
         "UT-S04-07",
         "UT-S04-08",
@@ -20,7 +20,8 @@
         "UT-S04-21",
         "UT-S04-22",
         "UT-S04-23",
-        "UT-S04-45"
+        "UT-S04-45",
+        "UT-S04-46"
       ],
       "runner_selectors": [
         "UT-S04-07",
@@ -39,7 +40,8 @@
         "UT-S04-21",
         "UT-S04-22",
         "UT-S04-23",
-        "UT-S04-45"
+        "UT-S04-45",
+        "UT-S04-46"
       ],
       "spec_targets": [
         "logos/resources/test/core-S04-test-cases.md"
