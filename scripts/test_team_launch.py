@@ -40,9 +40,11 @@ CREATING_SUBS = (("workspace", "create"), ("pane", "split"),
 
 # —— fake herdr 桩源码：写入 <临时目录>/bin/herdr（可执行），经 FAKEHERDR_LOG /
 #    FAKEHERDR_CFG 定位输入输出；计数器与运行态落在 <日志>.state ——
-FAKEHERDR_SOURCE = r'''#!/usr/bin/env python3
+FAKEHERDR_SOURCE = r'''
 # fake herdr 桩（仅测试夹具内使用）：行为由 FAKEHERDR_CFG 配置，
 # 每次调用的完整 argv 逐条追加到 FAKEHERDR_LOG。
+# 落盘为 herdr.py，经同目录的 bash 包装脚本 herdr 调起（Windows 上裸 #!/usr/bin/env python3
+# 会落入商店占位桩；包装脚本以绝对路径调真实解释器，跨平台一致）。
 import json
 import os
 import sys
@@ -263,12 +265,25 @@ main()
 # ———————— 夹具 ————————
 
 def make_stub(tmp):
-    """fake herdr 桩：<临时目录>/bin/herdr（可执行），PATH 将前置该目录。"""
+    """fake herdr 桩：<临时目录>/bin/herdr（可执行 bash 包装脚本）+ 同目录 herdr.py
+    （桩实现本体），PATH 将前置该目录。包装脚本以绝对路径调真实解释器——Windows 上
+    裸 #!/usr/bin/env python3 会落入商店占位桩，路径经 to_posix_path 转 Git Bash 形态。"""
     bindir = tmp / "bin"
     bindir.mkdir()
+    herdr_py = bindir / "herdr.py"
+    herdr_py.write_text(FAKEHERDR_SOURCE, encoding="utf-8", newline="\n")
+    py_posix = to_posix_path(sys.executable)
+    src_posix = to_posix_path(herdr_py)
     stub = bindir / "herdr"
-    stub.write_text(FAKEHERDR_SOURCE, encoding="utf-8")
+    stub.write_text(f"#!/usr/bin/env bash\nexec '{py_posix}' '{src_posix}' \"$@\"\n",
+                    encoding="utf-8", newline="\n")
     stub.chmod(0o755)
+    if os.name == "nt":
+        # Windows 上 team.sh 的内嵌 Python 经 shutil.which("herdr")（按 PATHEXT）调桩——
+        # 落 herdr.cmd 转发到 herdr.py（cmd 脚本须 CRLF；路径用 Windows 原生形态双引号包裹）
+        cmd = bindir / "herdr.cmd"
+        cmd.write_text(f'@echo off\r\n"{sys.executable}" "{herdr_py}" %*\r\n',
+                       encoding="utf-8", newline="\r\n")
     return bindir
 
 
@@ -300,6 +315,7 @@ def make_env(tmp, bindir, attach=None):
         "FAKEHERDR_LOG": str(tmp / "herdr.log"),
         "FAKEHERDR_CFG": str(tmp / "herdr.json"),
     }
+    env.update(win_base_env(tmp))   # Windows 上补 TEMP/TMP 与系统基础变量（POSIX 为空）
     if attach:
         env.update(attach)
     return env
@@ -324,13 +340,13 @@ def setup(tmp, name="proj", cfg=None, attach=None, goal=None, state=None):
 def run_team(proj, env, args):
     """在假项目根目录执行被测脚本：argv 列表直接调用（不经 shell 字符串拼接），
     保证 --model ""、it's 这类取值原样到达。"""
-    return subprocess.run(
+    return run_bash(
         ["bash", "agent-collab/scripts/team.sh"] + args,
         cwd=str(proj), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         encoding="utf-8", errors="replace",   # 显式解码，不依赖调用方 locale
         timeout=120,
-    )
+    )   # run_bash 在 Windows 上换 find_bash() 绝对路径并按 MSYS2 规则构造命令行
 
 
 # ———————— 调用日志读取与断言辅助 ————————
@@ -1122,7 +1138,7 @@ CASES = [
 # ———————— 收尾：逐条执行与结果上报交给共享 runner（scripts/openlogos_reporter.py） ————————
 
 sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
-from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_bytecode 之后）
+from openlogos_reporter import run_cases, run_bash, to_posix_path, win_base_env  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
 
 def main():
