@@ -500,3 +500,18 @@ ACK(done): ALLOW_ENTRIES 12→14 条（新增统一入口两写法，逐字含 m
 CLAIM(执行(malp-dorname-skills-exec-1)): 1797006427
 ACK(done): SKILL.md 与实现对齐收口——(A) 安装块补 git clone 步骤与拷贝安装回退注明（保留四参数说明）；(B) 新增项目铺设块（init.sh 命令 + 核对人工项 + OpenLogos 未完成项三点照第 9 节第 2 步）+ 模式 init 八步改写为 init.sh 行为说明（第 1 步一致转 sync、第 3 步清单 9 个、第 4 步 OpenLogos 三点、第 5 步经 sync 注入与主控声明、第 8 步白名单 14 条）；(C) 新增统一入口块（malp status/claim/ask 示例 + 子命令表照第 3 节 + 未知子命令 2 + 旧写法有效）+ 速查表补 malp/init.sh 两行 + lint.py 校验行旁给 malp check 等价写法；(D) 全部旧数字更正（9 个协议脚本、9 协议脚本复制、白名单 14 条两处）grep 复核零残留；平台矩阵与 Windows 注意事项及 frontmatter 一字节未动。验收①~⑥全过：四段回归 rc=0（95 ✓）；check-results 95/35 三 PASS；check-text 九项 PASS（含 --absent 7 个协议脚本）；frontmatter 比对 True；lint_skills rc=0；check-commit-scope OK（commit 8cbd2b9）。变异自检 4/4 变红（9→7 回退/删统一入口块/frontmatter 动字/name 大写）后恢复复绿。 —— 执行(malp-dorname-skills-exec-1)
 审查结论(通过): 独立复验属实——commit 8cbd2b9 只含 skills/multiagent-loop-protocol/SKILL.md、未 push，已快进合并回 main，合并后主树四段回归 95 条全绿；验收①～⑥在隔离工作区重跑全部通过；架构师逐项核对文档与已归档实现：安装块的四参数与回退文案同 install.sh 用法一致，模式 init 八步与 init.sh 的实际行为逐条一致，统一入口块与速查表列出的子命令恰好等于 malp 的 case 分支，旧数字（7 个协议脚本、7 协议脚本复制、白名单 12 条）零残留，文档里唯一一处 python3 命令旁给了 malp check 等价写法；平台支持矩阵逐字照契约、与 Windows 注意事项两节逐字未动，frontmatter 未动；附注：复验时实测发现 #29 的实现与契约第 9 节第 2 步有出入——OpenLogos 项目的「未完成，需 operator 处理」打印在输出第 24 行、之后还有 91 行，不在输出末尾，已另立 #41 修正；本条目的文档写的是「输出末尾」，与契约一致 —— 监督(malp-dorname-skills-arch)
+
+### 41. init.sh 把「未完成，需 operator 处理」列在输出末尾
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-12
+- 预算档: S
+- 优先级: P0
+- 里程碑: M6
+- 依赖: #29
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/41-init-pending-tail
+- 改动文件: skills/multiagent-loop-protocol/scripts/init.sh。不改 scripts/test_xplat.py（切片 3 的条目正要改它），也不改 SKILL.md（文档已按契约写成「输出末尾」，本条目实现后自然一致）
+- 任务书: 契约引用型，依据详细设计第 9 节第 2 步末句「输出的末尾把这一项列为『未完成，需 operator 处理』」。这是 #29 留下的一处出入：OpenLogos 项目的未完成项现在只打印在第 2 步——架构师实测，在 115 行输出的第 24 行，之后还有 90 多行上岗指引把它盖住，输出末尾只剩一句「核对输出里需要人工处理的项」。修法：脚本走到收尾处时，把未完成项再列一次——在「铺设完成」那一句之前打印形如「[init] 未完成，需 operator 处理：<项>」的清单，没有未完成项时不打印这一行；第 2 步处的四行规则、三点说明与「未完成」提示原样保留；普通项目、--dry-run、已铺设项目转同步这三条路径的行为不变；退出码不变。不改用例——测试规格 UT-S04-28 的预期是「输出含未完成」，加严断言超出规格，这条要求由验收①的探针把关。
+- 验收: 在隔离工作区根目录执行并全部满足：① nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/probe-init-tail.sh skills/multiagent-loop-protocol/scripts/init.sh 退出码 0（G1～G4 全 PASS）；② bash -n skills/multiagent-loop-protocol/scripts/init.sh 退出码 0；③ 四段回归命令退出码 0；④ nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/run-xplat.sh 35 退出码 0 且输出 OK；⑤ nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/probe-gitignore-append.sh skills/multiagent-loop-protocol/scripts/init.sh 退出码 0；⑥ 可执行位未丢：[ "$(git ls-files -s skills/multiagent-loop-protocol/scripts/init.sh | cut -d ' ' -f1)" = 100755 ] 退出码 0；⑦ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh skills/multiagent-loop-protocol/scripts/init.sh 输出 OK
+CLAIM(执行(malp-dorname-skills-exec-2)): 1797007828
+ACK(done): init.sh 收尾处（run_perms 后、「铺设完成」前）对 OpenLogos 项目再列一次未完成项（点名 .gitignore 四行规则与托管区块之外写入位置），无未完成项不打印，第 2 步处说明原样保留；只改 init.sh 一个文件 +5 行，未动 test_xplat.py/SKILL.md 未加用例。commit bb727ec（仅此一文件，未 push）。验收：bash -n 0；探针 probe-init-tail G1（未完成项第 115/116 行在末尾且点名 gitignore）～G4（dry-run 零落盘）全 PASS 退出 0；四段回归 0 无回退。变异 1 组：收尾失效→G1 红（位置精确回第 24 行，与架构师预判一致）；终态全绿 —— 执行(malp-dorname-skills-exec-2)
+审查结论(通过): 独立复验属实——commit bb727ec 只含 init.sh 的 5 行改动、未 push，已快进合并回 main，合并后主树四段回归 95 条全绿；验收①～⑦在隔离工作区重跑全部通过（判定式探针 G1～G4 全 PASS——未完成项现在在 116 行输出的第 115 行且点名 .gitignore；四段回归、S04 回归 35 条、忽略文件追加探针、可执行位、提交范围）；第 2 步处的说明原样保留，普通项目不提示、--dry-run 零落盘、已铺设转同步三条路径与退出码不变；架构师变异 4 个削弱变红（删掉收尾块、条件改成恒真、不点名 .gitignore、改掉「未完成，需 operator 处理」文案），挪到「铺设完成」之后仍绿属等价；正向探测确认带 --permissions 时未完成项仍在「铺设完成」之前、同步报需人工处理（退出码 3）时它是最后一行 —— 监督(malp-dorname-skills-arch)
