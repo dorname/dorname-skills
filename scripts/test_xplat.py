@@ -234,6 +234,16 @@ def eol_ok(path, eol):
     return data.count(b"\n") == data.count(b"\r\n")
 
 
+# ———————— 注入段夹具（1.3 换行的 sync 用例共用） ————————
+
+BEGIN_MARK = "<!-- MALP malp/v1 -->"
+END_MARK = "<!-- /MALP malp/v1 -->"
+# 历史版本的条文从登记表取最后一个版本，不手抄（与 sync.sh 读同一份登记表）
+INJECTION_HISTORY = json.loads(
+    (SKILL_SCRIPTS.parent / "templates" / "injection-history.json").read_text(encoding="utf-8"))
+LAST_VERSION_LINES = INJECTION_HISTORY["versions"][-1]["lines"]
+
+
 # ———————— 互斥锁用例的子进程驱动（1.5） ————————
 
 # 打桩导入被测 lint.py 并执行一个写子命令：argv 为 <lint 路径> <锁日志路径> <模式> <子命令 argv...>。
@@ -389,6 +399,65 @@ def case_UT_S04_09(tmp):
 
 
 # 1.3 换行
+
+def case_UT_S04_10(tmp):
+    """指令文件保持原有换行：两份 CRLF 的 AGENTS.md（一份无标记、一份是登记表里
+    最新历史版本的块）与两份对应的 LF 文件，各执行一次 sync——CRLF 文件处理后
+    仍为 CRLF（全文每个换行都是 \\r\\n），LF 文件处理后仍为 LF（不含 \\r）。"""
+    for eol in ("\r\n", "\n"):
+        for with_block in (False, True):
+            label = f"{'crlf' if eol == chr(13) + chr(10) else 'lf'}-{'block' if with_block else 'plain'}"
+            proj = make_git_project(Path(tmp) / label)
+            if with_block:
+                lines = [BEGIN_MARK, *LAST_VERSION_LINES, END_MARK, "", "## 后续章节", "后续正文"]
+            else:
+                lines = ["# 说明", "", "## 规则", "- 一条"]
+            write_eol_file(proj / "AGENTS.md", lines, eol)
+            rc, out = run(["bash", str(SKILL_SCRIPTS / "sync.sh"), "--project", str(proj)],
+                          cwd=tmp, env=child_env(tmp))
+            assert rc == 0, f"{label}：{out}"
+            expect_kw = "注入段已升级" if with_block else "尾部追加标记块"
+            assert expect_kw in out, f"{label}：{out}"
+            data = (proj / "AGENTS.md").read_bytes()
+            if eol == "\n":
+                assert b"\r" not in data, f"{label}：LF 文件处理后不应含回车"
+            else:
+                assert data.count(b"\n") == data.count(b"\r\n") > 0, \
+                    f"{label}：CRLF 文件处理后全文每个换行都应是 \\r\\n"
+
+
+def case_UT_S04_11(tmp):
+    """新建文件为 LF：假项目没有 AGENTS.md——依次执行 sync（新建 AGENTS.md）、
+    team.sh start（写状态文件）、lint.py answer 1 1 答复（--as y --role 监督），
+    三个写出的文件都不含回车。"""
+    proj = make_git_project(tmp, scripts=("sync.sh", "team.sh"))
+    collab = proj / "agent-collab"
+    shutil.copyfile(SKILL_SCRIPTS.parent / "templates" / "onboarding.md",
+                    collab / "templates" / "onboarding.md")
+    # answer 的 --role 监督须 OWNERS.md 已登记主审(y)（真实流程由主审单行追加登记）
+    write_lf(collab / "OWNERS.md", PROTOCOL_HEAD + "\n# 主审登记\n主审(y): 2026-12-11\n")
+    bindir = make_stub_herdr(tmp)
+    (tmp / "herdr.log").write_bytes(b"")
+    env = child_env(tmp, extra={"STUB_HERDR_LOG": str(tmp / "herdr.log"),
+                                "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    rc, out = run(["bash", "agent-collab/scripts/sync.sh"], cwd=proj, env=env)
+    assert rc == 0, out
+    assert "新建写入标记块" in out, out
+    assert b"\r" not in (proj / "AGENTS.md").read_bytes(), "新建的 AGENTS.md 不应含回车"
+    code, out, err = run_bytes(["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G",
+                                "--channel", "herdr", "--exec", "1"],
+                               cwd=proj, env=env, timeout=30)
+    text = (out + err).decode("utf-8", errors="replace")
+    assert code == 0, text
+    state = collab / ".team-state.json"
+    assert state.exists(), "team.sh start 应写出状态文件"
+    assert b"\r" not in state.read_bytes(), "新建的状态文件不应含回车"
+    rc, out = run([sys.executable, str(LINT_PY), "answer", "1", "1", "答复", "--as", "y", "--role", "监督"],
+                  cwd=proj, env=child_env(tmp))
+    assert rc == 0, out
+    answer = collab / "answers" / "1-1.md"
+    assert answer.exists() and b"\r" not in answer.read_bytes(), "新建的答复文件不应含回车"
+
 
 def case_UT_S04_12(tmp):
     """账本保持原有换行：CRLF 与 LF 两份账本各执行认领、回执、落审查结论、归档，
@@ -594,6 +663,8 @@ def case_UT_S04_45(tmp):
 CASES = [
     ("UT-S04-07", case_UT_S04_07),
     ("UT-S04-09", case_UT_S04_09),
+    ("UT-S04-10", case_UT_S04_10),
+    ("UT-S04-11", case_UT_S04_11),
     ("UT-S04-12", case_UT_S04_12),
     ("UT-S04-13", case_UT_S04_13),
     ("UT-S04-17", case_UT_S04_17),
