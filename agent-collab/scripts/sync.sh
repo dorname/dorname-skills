@@ -23,11 +23,36 @@
 #        3 指令文件同步结束但至少一个需人工处理（脚本与模板照常同步，摘要列出原因）
 set -u
 
+malp_find_python() {  # 发现可执行的 Python 3：MALP_PYTHON（非空时只试它）→ python3 → python → py -3
+  # 以真实执行为准：候选连同前缀参数执行 -c "import sys"，标准输入接空，退出码为 0 才算可用（商店占位桩非 0，自然跳过）。
+  # 结果：MALP_PY=可执行文件，MALP_PY_ARGS=可选前缀参数；全部不可用则报错并以 2 退出——调用点须在任何副作用之前。
+  # 本函数体在 team.sh / sync.sh / permissions.sh / malp 四处逐字一致，改动须经架构师统一下发。
+  local spec exe prefix tried
+  local -a specs
+  MALP_PY=""; MALP_PY_ARGS=""
+  if [ -n "${MALP_PYTHON:-}" ]; then
+    specs=("${MALP_PYTHON}|"); tried="$MALP_PYTHON"
+  else
+    specs=("python3|" "python|" "py|-3"); tried="python3、python、py -3"
+  fi
+  for spec in "${specs[@]}"; do
+    exe="${spec%%|*}"; prefix="${spec#*|}"
+    if "$exe" ${prefix:+"$prefix"} -c "import sys" </dev/null >/dev/null 2>&1; then
+      MALP_PY="$exe"; MALP_PY_ARGS="$prefix"; return 0
+    fi
+  done
+  echo "未找到可执行的 Python 3（已尝试 ${tried}）——请安装 Python 3.8 及以上，或用 MALP_PYTHON 指定" >&2
+  exit 2
+}
+malp_python() {  # 以 UTF-8 运行内嵌 Python：环境变量与 -X utf8 同时设置，标准流恒为 UTF-8（不受 PYTHONIOENCODING=gbk 影响）；参数原样透传
+  PYTHONIOENCODING=utf-8 "$MALP_PY" ${MALP_PY_ARGS:+"$MALP_PY_ARGS"} -X utf8 "$@"
+}
+
 SRC="$(cd "$(dirname "$0")/.." && pwd)"   # 本 skill 根（templates/ scripts/ 所在）
 PROTOCOL_HEAD="<!-- protocol: malp/v1 -->"
 BEGIN="<!-- MALP malp/v1 -->"
 END="<!-- /MALP malp/v1 -->"
-PROTO_SCRIPTS=(lint.py team.sh watch.sh ask.sh worktree.sh permissions.sh sync.sh)
+PROTO_SCRIPTS=(lint.py team.sh watch.sh ask.sh worktree.sh permissions.sh sync.sh malp init.sh)
 
 PROJECT=""; DRY=0; NEED_MANUAL=0
 usage() {
@@ -60,11 +85,14 @@ DRYFLAG=""; [ "$DRY" = 1 ] && DRYFLAG="1"
 echo "[sync] 源 skill：$SRC"
 echo "[sync] 目标项目：$PROJECT（malp/v1 ✓）"
 
-# —— ① 注入段同步（python3：按已知版本逐行匹配，逐文件报告）——
+# 解释器发现：版本校验之后、注入段同步之前（此前只有不落盘的输出；发现失败以 2 退出且无副作用）
+malp_find_python
+
+# —— ① 注入段同步（内嵌 Python：按已知版本逐行匹配，逐文件报告）——
 # 需人工处理时 python 以 3 退出；调用方记下后继续做资产同步，最后再以 3 结束。
 MALP_SRC="$SRC" MALP_HISTORY="$SRC/templates/injection-history.json" \
   MALP_BEGIN="$BEGIN" MALP_END="$END" MALP_DRY="$DRYFLAG" \
-python3 - "$PROJECT" <<'PY'
+  malp_python - "$PROJECT" <<'PY'
 import json, os, sys
 
 proj, src = sys.argv[1], os.environ["MALP_SRC"]
@@ -78,9 +106,19 @@ def fail(msg):
     sys.exit(1)
 
 
+def eol_of(text):
+    """目标文本的首个行尾风格（详细设计第 5 节）：混合换行按首个行尾归一；
+    没有换行（空文件或单行无尾换行）按 LF（新建文件用 LF）。"""
+    i = text.find("\n")
+    if i == -1:
+        return "\n"
+    return "\r\n" if i > 0 and text[i - 1] == "\r" else "\n"
+
+
 def current_segment():
     """源注入段：onboarding.md「## 1. 指令文件注入段」节内第一个 markdown 代码块。
-    注意：注入段内部自带 H2 标题——incode 中不切节状态，否则标题行会重置状态机只收到 BEGIN 一行。"""
+    注意：注入段内部自带 H2 标题——incode 中不切节状态，否则标题行会重置状态机只收到 BEGIN 一行。
+    源文件按缺省（universal newlines）读：无论检出形态如何，seg 的行都不带行尾符。"""
     lines = open(f"{src}/templates/onboarding.md", encoding="utf-8").read().splitlines()
     seg, insec, incode = [], False, False
     for ln in lines:
@@ -161,13 +199,17 @@ def match(cand, lines, b, e):
 
 def plan(path):
     """判定一个指令文件该怎么处理。返回 (动作, 详情)：
-    create / append / latest / hint / upgrade（版本, 保留行数, 新全文）/ manual（原因）。"""
+    create / append / latest / hint / upgrade（版本, 保留行数, 新全文行列表, 行尾）/ manual（原因）。
+    读入按 newline="" 不做换行转换并记下首个行尾；splitlines 把 \\r\\n 与 \\n 都切净，
+    行级处理（定位、匹配、比较）不受行尾符干扰；写出由 sync_file 按记下的风格归一。"""
     if not os.path.exists(path):
-        return "create", None
-    lines = open(path, encoding="utf-8").read().splitlines()
+        return "create", ("\n", None)   # 新建文件用 LF
+    raw = open(path, encoding="utf-8", newline="").read()
+    eol = eol_of(raw)
+    lines = raw.splitlines()
     begins = [i for i, l in enumerate(lines) if l.strip() == BEGIN]
     if not begins:
-        return "append", None
+        return "append", (eol, None)   # 沿用目标文件记下的首个行尾风格
     if len(begins) > 1:
         return "manual", f"存在 {len(begins)} 个起始标记，请只保留一处后重跑"
     b = begins[0]
@@ -203,7 +245,7 @@ def plan(path):
             if i in drop:
                 continue
             out.append(l)
-        return "upgrade", (full[0]["name"], len(ex), "\n".join(out) + "\n")
+        return "upgrade", (full[0]["name"], len(ex), out, eol)   # 新全文行列表由写侧按 eol 归一
 
     if len(full) > 1:
         return "manual", (f"{span}内多于一个候选完全命中（{'、'.join(r['name'] for r in full)}），"
@@ -227,25 +269,27 @@ def sync_file(path, must=False):
         return
     action, detail = plan(path)
 
-    def write(text):
+    def write(lines, eol):
+        """写出不做换行转换（newline=""），行尾由 eol 显式给出：目标文件按记下的
+        首个行尾风格归一，新建文件用 LF；末尾以换行结束的既有处理不变。"""
         if not dry:
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(eol.join(lines) + eol)
 
     if action == "create":
-        write("\n".join(["", *new_block, ""]) + "\n")
+        write(["", *new_block, ""], "\n")
         print(f"[sync] {name}：新建写入标记块")
     elif action == "append":
-        old = open(path, encoding="utf-8").read().splitlines()
+        old = open(path, encoding="utf-8", newline="").read().splitlines()
         out = old + ([""] if old and old[-1].strip() else []) + new_block + [""]
-        write("\n".join(out) + "\n")
+        write(out, detail[0])
         print(f"[sync] {name}：尾部追加标记块")
     elif action == "latest":
         print(f"[sync] {name}：已是最新（幂等）")
     elif action == "hint":
         print(f"[sync] {name}：已是最新，但块内有 {detail[0]} 行非标准内容（{detail[1]}），建议移到结束标记之后")
     elif action == "upgrade":
-        write(detail[2])
+        write(detail[2], detail[3])
         print(f"[sync] {name}：注入段已升级（命中 {detail[0]}，保留 {detail[1]} 行非标准内容）")
     else:
         print(f"[sync] {name}：需人工处理：{detail}")

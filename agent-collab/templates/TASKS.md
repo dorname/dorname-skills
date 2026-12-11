@@ -1,7 +1,7 @@
 <!-- protocol: malp/v1 -->
 <!-- MALP 运行态文件：被 .gitignore 忽略（反向规则），仅存放「进行中」条目。
      已完结条目由监督 agent / operator 经 `lint.py archive <条目号>` 移入 ARCHIVE.md（进 git）。
-     写权限（R9）：执行 agent 只允许经 `lint.py ack|claim` 单行追加，禁止整文件重写；
+     写权限（R9）：执行 agent 只允许经 `malp ack|claim` 单行追加，禁止整文件重写；
      结构变更（归档/改写/CLAIM 作废）为监督专属，动手前必须从文件头重读到末尾。 -->
 
 # 协作任务清单
