@@ -60,20 +60,33 @@ def merge_report(result_path, results):
                 continue
             if rec.get("id") not in ours:
                 kept.append(line)
-    with result_path.open("w", encoding="utf-8") as f:
+    with result_path.open("w", encoding="utf-8", newline="\n") as f:   # 显式 LF：Windows 文本模式默认会翻转换行
         for line in kept:
             f.write(line + "\n")
         for r in results:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
-def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="回归"):
+class CaseSkipped(Exception):
+    """用例上报「环境感知跳过」的专用异常（携带跳过原因文本）。
+
+    强门禁：只有 os.name == "nt" 且 case_id 在 run_cases 的 allow_skip 白名单内、
+    原因非空时才按 status="skip" 上报；其他任何平台或任何用例抛出本异常一律按
+    fail 上报（退出码 1）——skip 永不静默。"""
+    pass
+
+
+def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="回归", allow_skip=None):
     """逐条执行用例并上报。
 
     cases：[(用例 ID, fn)]；fn(临时目录) 正常返回即通过，抛出任何异常即失败
     （AssertionError 记其消息，其他异常记「类型: 消息」，不让 runner 中断）。
     每条用例独占一个系统临时目录，跑完即删。
     result_path 缺省为仓库的结果文件；测试本模块自身时可指向临时文件。
+    allow_skip：允许「环境感知跳过」的用例 ID 白名单（默认 None=不允许任何跳过）。
+    仅当 os.name == "nt" 且 case_id 在白名单内、原因非空时，抛 CaseSkipped 才按
+    status="skip" 上报（stdout 打印 ⊘ 行）；其他任何平台或任何用例抛 CaseSkipped
+    一律按 fail 上报（退出码 1）——skip 永不静默。
     返回退出码：0 全部通过，1 至少一条失败。
     """
     result_path = Path(result_path) if result_path is not None else DEFAULT_RESULT_PATH
@@ -83,14 +96,30 @@ def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="�
         tmp = Path(tempfile.mkdtemp(prefix=tmp_prefix))
         started = time.monotonic()
         err = None
+        skip_reason = None
         try:
             fn(tmp)
+        except CaseSkipped as sk:
+            skip_reason = str(sk).strip()
         except AssertionError as e:
             err = str(e)
         except Exception as e:   # 意外异常同样按用例失败上报，不让 runner 中断
             err = f"{type(e).__name__}: {e}"
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+        if skip_reason is not None:
+            # 强门禁：仅 Windows + 白名单 + 原因非空才允许 skip；否则一律判 fail
+            allowed = (os.name == "nt" and bool(allow_skip) and case_id in allow_skip
+                       and skip_reason)
+            if allowed:
+                rec = {"id": case_id, "scenario": scenario, "status": "skip",
+                       "duration_ms": round((time.monotonic() - started) * 1000),
+                       "timestamp": now(), "reason": skip_reason}
+                results.append(rec)
+                print(f"⊘ {case_id} — {skip_reason}")
+                any_fail = any_fail or False
+                continue
+            err = f"CaseSkipped（不允许跳过）: {skip_reason}"
         rec = {"id": case_id, "scenario": scenario, "status": "pass" if err is None else "fail",
                "duration_ms": round((time.monotonic() - started) * 1000), "timestamp": now()}
         if err is not None:

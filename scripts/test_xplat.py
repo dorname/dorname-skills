@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
-from openlogos_reporter import run_cases, run_bash, find_bash, to_posix_path, win_base_env, win_msys_cmdline, mask_posix_base  # noqa: E402（须在 sys.dont_write_bytecode 之后）
+from openlogos_reporter import run_cases, run_bash, find_bash, to_posix_path, win_base_env, win_msys_cmdline, mask_posix_base, CaseSkipped  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_SCRIPTS = ROOT / "skills" / "multiagent-loop-protocol" / "scripts"
@@ -958,13 +958,56 @@ def case_UT_S04_16(tmp):
 
 
 
+def _symlink_probe(tmp):
+    """真实符号链接探活：os.symlink 与 Git Bash ln -s 双通道，且产物都须是
+    is_symlink() 为真的符号链接。返回 (ok, 失败原因文本)。"""
+    probe = Path(tmp) / "symlink-probe"
+    probe.mkdir(parents=True)
+    src = probe / "src.txt"
+    src.write_bytes(b"x\n")
+    try:
+        os.symlink(src, probe / "lnk-os")
+        if not (probe / "lnk-os").is_symlink():
+            return False, "os.symlink 产物不是符号链接"
+    except (OSError, NotImplementedError) as e:
+        return False, f"os.symlink 失败：{e}"
+    rc = run_bash(["bash", "-c",
+                   "ln -s '{}' '{}'".format(to_posix_path(src), to_posix_path(probe / "lnk-ln"))],
+                  capture_output=True)
+    if rc.returncode != 0 or not (probe / "lnk-ln").is_symlink():
+        return False, "Git Bash ln -s 探活失败"
+    return True, ""
+
+
 def case_UT_S04_17(tmp):
-    """正常路径回归：依次 create、enter、remove——五项都是指向主树的真符号链接；
-    输出与现行一致（固定文案逐字，路径部分不比）；remove 后隔离区目录与分支被
-    清理，用例结束不残留（隔离区按 worktree.sh 既有规则建在假项目所在临时目录内）。"""
+    """正常路径回归（环境感知）：先做真实符号链接探活——探活成功则依次 create、
+    enter、remove（五项都是指向主树的真符号链接；输出与现行一致；remove 后隔离区
+    与分支被清理）。探活失败且平台是 Windows 时：照常断言 worktree.sh create 以 1
+    退出、输出含「无法创建符号链接」与「已回滚」、隔离区目录与分支不存在、主树
+    账本字节不变（同 UT-S04-15），全部通过后上报 CaseSkipped（环境不具备原生符号
+    链接特权）；探活失败且非 Windows 直接失败，绝不静默跳过。"""
     proj = make_git_project(tmp)
     env = child_env(tmp)
     wtdir = Path(tmp) / ".proj-worktrees" / "7-demo"
+
+    ok, why = _symlink_probe(tmp)
+    if not ok:
+        if os.name != "nt":
+            raise AssertionError(f"符号链接探活失败（非 Windows 环境必须可用）：{why}")
+        # Windows 探活失败：先完整断言回滚行为（同 UT-S04-15），通过后上报 skip
+        tasks = proj / "agent-collab" / "TASKS.md"
+        write_ledger(tasks, [entry_block(1)])
+        before = tasks.read_bytes()
+        rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
+                      cwd=proj, env=env)
+        assert rc == 1, out
+        assert "无法创建符号链接" in out and "已回滚" in out, out
+        assert not wtdir.exists(), "回滚后隔离区目录不应存在"
+        code2, out2 = run(["git", "rev-parse", "--verify", "refs/heads/peer/7-demo"],
+                          cwd=proj, env=env)
+        assert code2 != 0, "回滚后分支不应存在"
+        assert tasks.read_bytes() == before, "主树账本字节应不变"
+        raise CaseSkipped("环境不具备原生符号链接特权（Windows 未开开发者模式）")
 
     rc, out = run(["bash", "agent-collab/scripts/worktree.sh", "create", "7-demo"],
                   cwd=proj, env=env)
@@ -2049,7 +2092,10 @@ CASES = [
 
 
 def main():
-    return run_cases(CASES, SCENARIO, tmp_prefix="xplat-")
+    # 环境感知跳过白名单：仅 Windows 允许 UT-S04-17 上报 skip（reporter 有强门禁，
+    # 其他平台或白名单外的 CaseSkipped 一律按 fail 上报）
+    allow = {"UT-S04-17"} if os.name == "nt" else None
+    return run_cases(CASES, SCENARIO, tmp_prefix="xplat-", allow_skip=allow)
 
 
 if __name__ == "__main__":
