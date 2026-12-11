@@ -1683,7 +1683,30 @@ def case_UT_S04_38(tmp):
         "全渠道卸载也应保留无标记目录"
 
 
-# 打包检查（pack-check 与 npm run pack:check 由 #37 落地）
+def case_UT_S04_42(tmp):
+    """npm run pack:check（与同义的 pack-check）退出码 0。npm 可执行文件经
+    shutil.which 定位（Windows 上 which 到的是 npm.cmd），不联网。"""
+    npm = shutil.which("npm")
+    assert npm, "本机找不到 npm（用例依赖）"
+    env = child_env(tmp)
+    rc, out = run([npm, "run", "pack:check"], cwd=ROOT, env=env)
+    assert rc == 0, out
+    rc, out = run([npm, "run", "pack-check"], cwd=ROOT, env=env)
+    assert rc == 0, out
+
+
+def case_UT_S04_43(tmp):
+    """pack-check 的自检：node scripts/pack-check.js --self-test 退出码 0，输出逐个
+    断言八种违规（多出的文件、CRLF、丢失可执行位、超长的 compatibility、本机绝对
+    路径、疑似凭据、缺 LICENSE、bin 映射的目标缺失）都被同一套检查查出。"""
+    rc, out = run(["node", "scripts/pack-check.js", "--self-test"], cwd=ROOT, env=child_env(tmp))
+    assert rc == 0, out
+    for name in ("多出的文件", "CRLF", "丢失可执行位", "超长的 compatibility",
+                 "本机绝对路径", "疑似凭据", "缺 LICENSE", "bin 映射的目标缺失"):
+        assert name in out, f"自检输出应命中 {name}：{out}"
+
+
+# 打包检查（pack-check 与 npm run pack:check 已由 #37 落地）
 # 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
@@ -1785,6 +1808,8 @@ CASES = [
     ("UT-S04-39", case_UT_S04_39),
     ("UT-S04-40", case_UT_S04_40),
     ("UT-S04-41", case_UT_S04_41),
+    ("UT-S04-42", case_UT_S04_42),
+    ("UT-S04-43", case_UT_S04_43),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
     ("ST-S04-01", case_ST_S04_01),

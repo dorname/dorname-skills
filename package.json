@@ -14,5 +14,9 @@
   ],
   "engines": {
     "node": ">=18"
+  },
+  "scripts": {
+    "pack:check": "node scripts/pack-check.js",
+    "pack-check": "node scripts/pack-check.js"
   }
 }
