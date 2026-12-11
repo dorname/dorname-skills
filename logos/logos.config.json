@@ -84,7 +84,7 @@
   },
   "verify": {
     "result_path": "logos/resources/verify/test-results.jsonl",
-    "pre_run_command": "python3 scripts/lint_skills.py && python3 scripts/test_team_launch.py && python3 scripts/test_sync_injection.py",
+    "pre_run_command": "python3 scripts/lint_skills.py && python3 scripts/test_team_launch.py && python3 scripts/test_sync_injection.py && python3 scripts/test_xplat.py",
     "sandbox_mode": "auto",
     "sandbox_root": "/private/tmp",
     "sandbox_deny_workspace_write": true
