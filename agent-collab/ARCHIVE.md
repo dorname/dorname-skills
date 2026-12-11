@@ -403,3 +403,19 @@ ACK(done): install.sh 三项——(A) 自我保护：SKILL_ROOT 定位后、参�
 CLAIM(执行(malp-dorname-skills-exec-1)): 1797001925
 ACK(done): .gitattributes 托管区块逐字节不动（只增），追加 MALP 自有区块六条限定自有路径的 LF 模式（skills/multiagent-loop-protocol/**、scripts/*.py、bin/**、agent-collab/scripts/**、agent-collab/templates/**、.github/workflows/**；区块标记用 MALP (malp/v1) 避开探针 G1 的托管标记判定）+ test_xplat.py 落地 UT-S04-14（区块顺序与标记唯一性、六类路径覆盖、十个真实/虚拟路径 check-attr 为 set/lf、自有路径 tracked 文件 ls-files --eol 全 i/lf w/lf、git 只读命令）。验收①~⑤全过：三段回归 rc=0（60 ✓）；run-xplat.sh 18 条 OK；probe-gitattributes G1~G4 全 PASS（376 个 tracked 零波及、37 个自有路径就位）；静态检查 OK；check-commit-scope OK（commit 7dbf6e2）；附加 check-results 78/18 三 PASS。变异自检 4/4 变红（全局模式波及→探针 G1/G2/G3；删 bin/**；区块顺序颠倒；路径写错）后恢复复绿。期间据 M3 首轮漏过加强用例断言（标记唯一性+自有块紧跟托管块后），重做后用例与探针双红，正常态 18 条确认不误伤。 —— 执行(malp-dorname-skills-exec-1)
 审查结论(通过): 独立复验属实——commit 7dbf6e2 只含 .gitattributes 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 78 条全绿且没有任何文件因新规则被标记为已修改；验收①～⑤在隔离工作区重跑全部通过，探针 G1～G4 全 PASS；托管区块 0 行被删改、10 行新增，六条模式全部限定自有路径且与托管区块覆盖的路径没有交集；架构师交叉核对：临时克隆里对 376 个已跟踪文件比较新旧两版的换行状态，索引与工作区状态完全相同，属性列变化的恰是自有路径下的 37 个文件、自有路径之外为 0，索引即 CRLF 的托管资产仍是 -text 且不脏；架构师变异 5 个全部被用例或探针抓住（模式写宽、删工作流模式、区块挪到托管之前、追加全局 *.sh、按契约字面追加全局 *.py） —— 监督(malp-dorname-skills-arch)
+
+### 27. 切片 1 收口：verify 预跑命令接入第四段并全量核对
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: S
+- 优先级: P0
+- 里程碑: M5
+- 依赖: #18, #19, #20, #21, #22, #23, #24, #25, #26
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/27-slice1-wiring
+- 改动文件: logos/logos.config.json（只改 verify.pre_run_command 一个字段）
+- 任务书: 把 logos/logos.config.json 的 verify.pre_run_command 追加第四段，改后逐字为：python3 scripts/lint_skills.py && python3 scripts/test_team_launch.py && python3 scripts/test_sync_injection.py && python3 scripts/test_xplat.py。其余字段一个都不动（guard、sourceRoots、sandbox 等原样）。不改代码；四段若有红的用例，说明前面条目有偏差——用 ask.sh 报告，不要改别人的文件迁就。本条目是切片 1 到切片 2 的汇点，归档后架构师做里程碑复核。
+- 验收: 在隔离工作区根目录执行并全部满足：① python3 /home/kyle/dorname-skills/agent-collab/briefs/check-config-wiring.py 退出码 0；② 四段回归命令退出码 0；③ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-results.py 78 18 退出码 0；④ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh logos/logos.config.json 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-2)): 1797002458
+ACK(done): logos/logos.config.json 仅改 verify.pre_run_command 一个字段，追加第四段后逐字为「python3 scripts/lint_skills.py && python3 scripts/test_team_launch.py && python3 scripts/test_sync_injection.py && python3 scripts/test_xplat.py」，其余字段零改动。commit aef8966（仅此一个文件 1 行，未 push）。验收①check-config-wiring 三项 PASS 退出 0；②四段回归退出 0（4+29+27+17 全绿，切片 1 无偏差未触发 ask.sh）；③check-results 78 行/S04 18 条/全部 pass 退出 0（按补充顺序①→②→③连跑）；④scope OK。变异自检 2 组：退回三段→①红（逐字比对抓出）、动 sandbox_mode→①红（逐字段比对抓出）；终态复跑全绿，diff 仅一行 —— 执行(malp-dorname-skills-exec-2)
+审查结论(通过): 独立复验属实——commit aef8966 只含 logos/logos.config.json 的一行改动、未 push，已快进合并回 main；验收①～④在隔离工作区重跑全部通过（预跑命令逐字等于四段且 verify 下其余字段与顶层字段均未变、四段回归退出 0、结果文件 78 行其中 S04 18 条全部 pass、提交范围 OK）；合并后主树按配置里的预跑命令原样执行，78 条全绿，切片 1 的 18 条自有用例逐条 pass；JSON 仍可解析，guard 相关字段未动 —— 监督(malp-dorname-skills-arch)
