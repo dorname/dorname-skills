@@ -1729,7 +1729,9 @@ def case_UT_S04_39(tmp):
     assert "Node 版本" in text and re.search(r"v\d+\.\d+", text), text
     assert "python3：不可用" in text, text
     assert "python：可用" in text, text
-    assert "py -3：不可用" in text, text
+    # py -3 在 Windows 真机（装了 Python for Windows 的 py.exe）上可能真实可用——
+    # 测试规格只要求每个候选都有探活结果且 python3 不可用、python 可用，不作硬性方向断言
+    assert ("py -3：可用" in text or "py -3：不可用" in text), text
     assert "Windows 商店占位桩" in text, "占位桩应明确标为不可用"
     assert "Python was not found" not in text, "占位桩引导文本不得混进诊断输出"
     assert "Bash：" in text, text

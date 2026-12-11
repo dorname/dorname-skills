@@ -416,7 +416,11 @@ function probeCmd(argv, timeoutMs) {
   // 不得混进诊断输出。占位桩判定：Windows 真实形态以 cmd 层 9009 退出，bash 形态下
   // 退出码被截断（9009 & 0xFF = 49），故同时以引导文本关键词判定；文本本身不进输出，
   // 只标「不可用（Windows 商店占位桩）」。
-  const r = spawnSync(argv[0], argv.slice(1), { timeout: timeoutMs || 10000, encoding: "utf-8" });
+  const r = spawnSync(argv[0], argv.slice(1), {
+    timeout: timeoutMs || 10000,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "pipe"],   // stdin 接空（对齐 malp_find_python 的 </dev/null），
+  });                                    // 防止被测外部 CLI 尝试读 stdin 而阻塞到超时
   if (r.error) return { ok: false, stub: false };
   if (r.status === 0) return { ok: true, stub: false };
   const text = `${r.stdout || ""}\n${r.stderr || ""}`;
@@ -458,18 +462,15 @@ function cmdDoctor(args) {
     py.push(r.ok ? `${label}：可用` : `${label}：不可用${r.stub ? "（Windows 商店占位桩）" : ""}`);
   }
   out.push(`[malpctl] Python 探活：${py.join("；")}`);
-  // 各技能目录的安装状态（codex 与 agents 同目录，只报一份）
+  // 各技能目录的安装状态（复用 targetDirs：codex 与 agents 同目录只报一份，标注两个名字）
   const home = resolveHome();
-  const seen = new Set();
-  for (const [name, root] of Object.entries(AGENT_ROOTS)) {
-    if (seen.has(root)) continue;
-    seen.add(root);
-    const dst = path.join(home, root, SKILL_NAME);
+  for (const t of targetDirs(Object.keys(AGENT_ROOTS))) {
+    const dst = path.join(home, t.root, SKILL_NAME);
     let state;
     if (!pathExists(dst)) state = "未安装";
     else if (readOwnMarker(path.join(dst, MARKER))) state = "已安装（本渠道）";
     else state = "已存在目录但无本渠道有效标记";
-    out.push(`[malpctl] 技能目录 ${root}/${SKILL_NAME}（${name}）：${state}`);
+    out.push(`[malpctl] 技能目录 ${t.root}/${SKILL_NAME}（${t.names.join(" / ")}）：${state}`);
   }
   process.stdout.write(out.join("\n") + "\n");
   // 恒以 0 退出：不设置非零 exitCode，全程只读零落盘
