@@ -355,3 +355,19 @@ ACK(done): 被测 sync.sh 两块改动落地（A 解释器发现：malp-python.t
 CLAIM(执行(malp-dorname-skills-exec-2)): 1797000233
 ACK(done): malp-python.txt 两函数逐字嵌入（check-embed 一致），malp_find_python 调用点在参数解析与项目定位后、写文件前；两处带前缀 heredoc 改经 malp_python；换行保持——两侧读改 newline=\"\" 不转换并判首个行尾，写 settings.json/config.toml 用 newline=eol（CRLF 保持/LF 保持/新建 LF/混合归一），JSON 键序缩进 ensure_ascii 与 TOML 改写规则、文案、退出码零改动，白名单 12 条未动。test_xplat.py 落 UT-S04-08（GBK/正常双假项目：sync 需人工处理退出 3 + permissions 退出 0，输出严格 UTF-8 解码，退出码一致）。commit 5966abe（仅两约定文件，未 push）。验收①~⑨全过：bash -n 0、embed OK、无残留、三段回归 0、run-xplat 12 条 OK、探针⑥四场景与⑦N1~N4 全 PASS、static OK、scope OK。变异自检 4 组：改函数体→②红、claude 侧回退 python3→③+UT-S04-08 红（GBK 字节被严格解码抓出）、删发现调用→⑥全 FAIL、写侧去 newline=eol→N1 红；终态复跑全绿 —— 执行(malp-dorname-skills-exec-2)
 审查结论(通过): 独立复验属实——commit 5966abe 只含被测 permissions.sh 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 72 条全绿；验收①～⑨在隔离工作区重跑全部通过，白名单仍为 12 条，本仓库权限配置未被触碰；对照详细设计第 2、4、5 节：两侧读既有文件不转换换行并判定首个行尾，三处写出按该风格写回、新建 LF，JSON 键序缩进与 TOML 改写规则、文案、退出码未变；架构师变异 4 个削弱变红（codex 侧与 claude 侧写侧去掉换行风格、claude 侧读侧改回通用换行、发现调用挪到写文件之后），仍绿 3 个属弱覆盖（--remove 路径、混合换行归一、JSON 缩进与键序都没有用例或探针场景）；正向探测确认正确实现在这三处行为正确。复验过程中架构师有一次命令路径写错、后续步骤落到主树执行，已核实未造成任何改动 —— 监督(malp-dorname-skills-arch)
+
+### 23. worktree.sh：建链后校验真符号链接，建不出就回滚；enter 不覆盖副本
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: S
+- 优先级: P0
+- 里程碑: M5
+- 依赖: #22
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/23-worktree-symlink
+- 改动文件: skills/multiagent-loop-protocol/scripts/worktree.sh、scripts/test_xplat.py
+- 任务书: 契约引用型，依据详细设计第 6 节与测试规格 1.4 节。(A) create：建链后逐项校验「是符号链接」且指向主树；任一项不满足就删除刚建的隔离区与分支，输出「当前环境无法创建符号链接，已回滚，未创建隔离区」与处置办法，退出码 1。处置办法二选一，照原文写入：Windows 开启「开发者模式」并在 Git Bash 里设 MSYS=winsymlinks:nativestrict；或不用隔离区，在主树内串行协作。回滚要干净：隔离区目录与分支都不存在，主树账本字节不变。(B) enter：条目缺失或是断链才重建；条目存在但不是符号链接时不做任何改动，退出码 1，提示人工核对后删除该副本再重跑。(C) 成功路径的输出与现行逐字一致（UT-S04-17 须保持通过）。(D) 夹具：链接桩目录——ln 是一个桩，遇到 -s 时改为拷贝，其余情况调用真正的 ln；拷贝要同时支持文件与目录；桩的解释器与真 ln 的路径不要写死（Windows 形态无法在本机验证的，如实标注）。(E) 用例：UT-S04-15、UT-S04-16。
+- 验收: 在隔离工作区根目录执行并全部满足：① bash -n skills/multiagent-loop-protocol/scripts/worktree.sh 退出码 0；② 三段回归命令退出码 0；③ nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/run-xplat.sh 14 UT-S04-15 UT-S04-16 UT-S04-17 退出码 0 且输出 OK；④ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-text.py skills/multiagent-loop-protocol/scripts/worktree.sh 无法创建符号链接 已回滚 不是符号链接 MSYS=winsymlinks:nativestrict 退出码 0；⑤ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-xplat-static.py scripts/test_xplat.py 退出码 0；⑥ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh skills/multiagent-loop-protocol/scripts/worktree.sh scripts/test_xplat.py 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-1)): 1797000835
+ACK(done): 被测 worktree.sh 三处改动落地（A create：verify_links 逐项校验链接+存在+readlink 指向主树，不满足即回滚——remove --force 兜底 rm -rf + prune、branch -D，契约原文双行文案、退出码 1、主树账本字节不变；B enter：find_non_link 前置——非链接副本不做任何改动退出 1 提示人工核对，缺失/断链仍幂等重建；C 成功路径输出逐字未动）+ test_xplat.py 落地 UT-S04-15/16 与 ln 桩夹具（-s 组合选项识别、文件目录拷贝、模拟 -f；解释器 sys.executable、真 ln 经 STUB_LN_REAL 运行时解析不写死）。验收①~⑥全过：bash -n 0；三段回归 rc=0（60 ✓）；run-xplat.sh 14 条 OK；check-text 四项 PASS；静态检查 OK；check-commit-scope OK（commit 2319c37）；附加 check-results 74/14 三 PASS。变异自检 4/4 变红（校验恒过/删非链接检查/不删分支/改文案）后恢复复绿。 —— 执行(malp-dorname-skills-exec-1)
+审查结论(通过): 独立复验属实——commit 2319c37 只含被测 worktree.sh 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 74 条全绿；验收①～⑥在隔离工作区重跑全部通过，成功路径的两行输出未被增删改，团队在用的 agent-collab/scripts/worktree.sh 未动；对照详细设计第 6 节：create 建链后逐项校验是真链接且指向主树、不满足即回滚并以 1 退出，回滚文案与处置办法与契约原文逐字一致，enter 遇到不是符号链接的既有条目不改动并以 1 退出；回滚逻辑经架构师安全性探测：三种链接部分降级的形态下回滚后主树文件快照完全一致（含 questions/answers 内的问询与答复）、隔离区目录与分支都不存在、git 工作区元数据无残留、撤桩后可正常重建；架构师变异 3 个削弱变红（回滚不删目录、删除 enter 的非链接检查、回滚文案改字），仍绿 3 个属弱覆盖或兜底生效（去掉指向主树的校验、remove 去掉 --force 后由 rm -rf 兜底、非链接检查漏一项） —— 监督(malp-dorname-skills-arch)
