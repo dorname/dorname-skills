@@ -994,6 +994,67 @@ def case_UT_S04_46(tmp):
 
 # 1.5 账本互斥锁
 
+def case_UT_S04_20(tmp):
+    """两个安装渠道互不认领：malpctl install --agent claude-code 后 install.sh --uninstall
+    拒绝（退出 1、提示含「另一渠道」、目录与标记字节不变）；反向安装（install.sh --mode
+    copy 遇 malpctl 标记）拒绝；--force 覆盖前先如实报出对方标记内容再整体备份；反向第二遍
+    （install.sh copy 后 malpctl uninstall/install 拒绝、--dry-run 识别另一渠道、--force
+    报标记后备份覆盖）。夹具 HOME 与 USERPROFILE 同设。"""
+    base = Path(tmp)
+    home = base / "home"
+    home.mkdir()
+    env = child_env(base, extra={"HOME": str(home), "USERPROFILE": str(home)})
+    dst = home / ".claude" / "skills" / "multiagent-loop-protocol"
+    mctl_marker = dst / ".malpctl-install.json"
+    sh_marker = dst / ".malp-install.json"
+    node = ["node", "bin/malpctl.js"]
+    sh = ["bash", str(SKILL_SCRIPTS / "install.sh")]
+
+    # ① malpctl 安装 → install.sh --uninstall 遇对方标记拒绝（目录与标记字节不变）
+    rc, out = run(node + ["install", "--agent", "claude-code"], cwd=ROOT, env=env)
+    assert rc == 0 and mctl_marker.is_file(), out
+    snap1 = snapshot(dst)
+    rc, out = run(sh + ["--cli", "claude", "--uninstall"], cwd=base, env=env)
+    assert rc == 1 and "另一渠道" in out, out
+    assert snapshot(dst) == snap1, "拒绝卸载后目录与标记字节应不变"
+
+    # ①b install.sh 安装（copy）遇 malpctl 标记拒绝；--force 先报对方标记再备份覆盖
+    rc, out = run(sh + ["--cli", "claude", "--mode", "copy"], cwd=base, env=env)
+    assert rc == 1 and "另一渠道" in out, out
+    assert snapshot(dst) == snap1, "拒绝安装后目录与标记字节应不变"
+    other_text = mctl_marker.read_text(encoding="utf-8")   # --force 备份前先存对方标记原文
+    rc, out = run(sh + ["--cli", "claude", "--mode", "copy", "--force"], cwd=base, env=env)
+    assert rc == 0 and "另一渠道" in out, out
+    assert other_text.splitlines()[1].strip() in out, \
+        "--force 覆盖前应如实报出对方标记内容"
+    assert sh_marker.is_file() and not mctl_marker.is_file(), "覆盖后应是 install.sh 的 copy 安装"
+    baks = list(dst.parent.glob("multiagent-loop-protocol.bak.*"))
+    assert len(baks) == 1 and (baks[0] / ".malpctl-install.json").is_file(), \
+        "对方渠道安装应被整体备份（含其标记）"
+
+    # ② install.sh copy 安装好后：malpctl uninstall 拒绝；malpctl install 拒绝；
+    #    --dry-run 识别另一渠道（零落盘）；malpctl install --force 先报对方标记再备份覆盖
+    snap2 = snapshot(dst)
+    rc, out = run(node + ["uninstall", "--agent", "claude-code"], cwd=ROOT, env=env)
+    assert rc == 1 and "另一渠道" in out, out
+    assert snapshot(dst) == snap2, "拒绝卸载后目录与标记字节应不变"
+    rc, out = run(node + ["install", "--agent", "claude-code"], cwd=ROOT, env=env)
+    assert rc == 1 and "另一渠道" in out, out
+    rc, out = run(node + ["install", "--agent", "claude-code", "--dry-run"], cwd=ROOT, env=env)
+    assert rc == 0 and "另一渠道" in out, out
+    assert snapshot(dst) == snap2, "--dry-run 零落盘"
+    rc, out = run(node + ["install", "--agent", "claude-code", "--force"], cwd=ROOT, env=env)
+    assert rc == 0 and "另一渠道" in out, out
+    sh_text = sh_marker.read_text(encoding="utf-8") if sh_marker.exists() else ""
+    bak_text = next((b / ".malp-install.json").read_text(encoding="utf-8")
+                    for b in dst.parent.glob("multiagent-loop-protocol.bak-*")
+                    if (b / ".malp-install.json").exists())
+    assert bak_text.splitlines()[0].strip() in out, "--force 覆盖前应如实报出对方标记内容"
+    assert mctl_marker.is_file(), "覆盖后应是 malpctl 渠道安装"
+    assert len(list(dst.parent.glob("multiagent-loop-protocol.bak-*"))) == 1, \
+        "对方渠道安装应被整体备份"
+
+
 def case_UT_S04_21(tmp):
     """msvcrt 路径的四个写子命令：fcntl 置空、msvcrt 换成记录调用的桩后，依次执行
     认领、回执、归档、改派各一次——四次都写入成功；桩的加锁与解锁各调用一次；
@@ -1791,6 +1852,7 @@ CASES = [
     ("UT-S04-17", case_UT_S04_17),
     ("UT-S04-18", case_UT_S04_18),
     ("UT-S04-19", case_UT_S04_19),
+    ("UT-S04-20", case_UT_S04_20),
     ("UT-S04-21", case_UT_S04_21),
     ("UT-S04-22", case_UT_S04_22),
     ("UT-S04-23", case_UT_S04_23),

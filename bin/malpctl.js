@@ -160,6 +160,19 @@ function readOwnMarker(markerPath) {
   return null;
 }
 
+const OTHER_MARKER = ".malp-install.json";   // 另一渠道（install.sh --mode copy）的溯源标记文件名
+
+function readOtherMarker(markerPath) {
+  // 读另一渠道（install.sh）的溯源标记：JSON 可解析且 skill 名匹配才算——两个渠道互不
+  // 认领对方的安装（详细设计第 12 节「两个安装渠道的关系」）；损坏的 JSON 按无标记处理
+  // （走「无本渠道有效标记」的一般拒绝路径，不冒认）
+  try {
+    const meta = JSON.parse(fs.readFileSync(markerPath, "utf-8"));
+    if (meta && typeof meta === "object" && meta.skill === SKILL_NAME) return meta;
+  } catch { /* 损坏或读不了：按无标记处理 */ }
+  return null;
+}
+
 function parseAgentList(value, cmd) {
   // --agent 取值：逗号拆分去空后不得为空（--agent=""、--agent=",,," 一律报错以 2 退出）
   const list = value.split(",").filter(Boolean);
@@ -304,8 +317,10 @@ function cmdInstall(args) {
       fs.writeFileSync(markerPath, JSON.stringify(meta, null, 2) + "\n");
     };
     if (dry) {
+      const other = pathExists(path.join(dst, OTHER_MARKER)) && readOtherMarker(path.join(dst, OTHER_MARKER));
       const action = !pathExists(dst) ? "将安装"
         : readOwnMarker(markerPath) ? "将更新（本渠道已安装）"
+        : other ? "将拒绝——这是另一渠道装的，切换渠道请先在原渠道卸载再重装"
         : `将拒绝（已存在目录但无本渠道有效标记${force ? "，--force 将整体备份后覆盖" : ""}）`;
       process.stdout.write(`[malpctl] ${label}：${action}（--dry-run，零落盘）\n`);
       continue;
@@ -331,8 +346,22 @@ function cmdInstall(args) {
       process.stdout.write(`[malpctl] ${label}：已更新到 ${version}\n`);
       continue;
     }
+    const otherPath = path.join(dst, OTHER_MARKER);
+    const other = pathExists(otherPath) ? readOtherMarker(otherPath) : null;
+    if (other && !force) {
+      // 另一渠道（install.sh）写的有效标记：互不认领——安装与卸载都拒绝（详细设计第 12 节）
+      process.stderr.write(`[malpctl] ${label}：这是另一渠道装的（install.sh），切换渠道请先在原渠道卸载再重装；` +
+        "确认覆盖请带 --force（会先如实报出对方标记再整体备份）。\n");
+      exitCode = 1;
+      continue;
+    }
+    if (other && force) {
+      // --force 覆盖之前：先把对方的标记如实报出来，再整体备份
+      process.stdout.write(`[malpctl] ${label}：检测到另一渠道（install.sh）的溯源标记，覆盖前如实报出：\n` +
+        fs.readFileSync(otherPath, "utf-8"));
+    }
     if (!force) {
-      // 目标已存在但没有本渠道有效标记（无标记、损坏 JSON 或别的渠道写的）：拒绝不碰它，
+      // 目标已存在但没有本渠道有效标记（无标记、损坏 JSON）：拒绝不碰它，
       // 带 --force 才整体备份后覆盖
       process.stderr.write(`[malpctl] ${label}：目录已存在但没有本渠道有效标记——` +
         "请人工核对；确认覆盖请带 --force（会先整体备份再覆盖）。\n");
@@ -378,18 +407,24 @@ function cmdUninstall(args) {
   const home = resolveHome();
   const names = hasAgentFlag ? agents : Object.keys(AGENT_ROOTS);
   checkAgentNames(names);
+  let exitCode = 0;
   for (const t of targetDirs(names)) {
     const dst = path.join(home, t.root, SKILL_NAME);
     if (!pathExists(dst)) continue;
-    // 只删带本渠道有效溯源标记的目录；无标记、损坏 JSON 或别的渠道写的（渠道互认归后续条目）
-    // 一律保留不动
     if (readOwnMarker(path.join(dst, MARKER))) {
       fs.rmSync(dst, { recursive: true, force: true });
       process.stdout.write(`[malpctl] ${t.root}/${SKILL_NAME}：已卸载\n`);
+    } else if (readOtherMarker(path.join(dst, ".malp-install.json"))) {
+      // 另一渠道（install.sh）写的有效标记：互不认领——卸载拒绝、目录与标记字节不变
+      //（区别于普通无标记目录的「保留不动」）
+      process.stderr.write(`[malpctl] ${t.root}/${SKILL_NAME}：这是另一渠道装的（install.sh），` +
+        "切换渠道请先在原渠道卸载再重装。\n");
+      exitCode = 1;
     } else {
       process.stdout.write(`[malpctl] ${t.root}/${SKILL_NAME}：无本渠道有效溯源标记，保留不动\n`);
     }
   }
+  process.exitCode = exitCode;
 }
 
 function platformSupport() {
@@ -469,6 +504,7 @@ function cmdDoctor(args) {
     let state;
     if (!pathExists(dst)) state = "未安装";
     else if (readOwnMarker(path.join(dst, MARKER))) state = "已安装（本渠道）";
+    else if (readOtherMarker(path.join(dst, ".malp-install.json"))) state = "另一渠道（install.sh）已安装";
     else state = "已存在目录但无本渠道有效标记";
     out.push(`[malpctl] 技能目录 ${t.root}/${SKILL_NAME}（${t.names.join(" / ")}）：${state}`);
   }

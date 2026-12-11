@@ -21,11 +21,13 @@ SKILL_ROOT="$(dirname "$SCRIPT_DIR")"
 
 [ -f "$SKILL_ROOT/SKILL.md" ] || { echo "[install] 源定位失败：$SKILL_ROOT 下无 SKILL.md（脚本勿单独复制出仓库运行）" >&2; exit 1; }
 
-# 自我保护（详细设计第 7 节）：带溯源标记的是已安装的技能副本——副本里的本脚本会把链接
-# 指向刚被备份走的旧目录，把安装弄坏。定位到技能根后、任何参数解析与动作之前拒绝运行：
-# 升级用 malpctl install，或到源仓库里运行；任何参数（含 --uninstall、--help）都不产生副作用。
-if [ -f "$SKILL_ROOT/.malp-install.json" ]; then
-  echo "[install] 这是已安装的技能副本（带 .malp-install.json 溯源标记）——不能在副本内运行安装器；升级请用 malpctl install，或到源仓库里运行" >&2
+# 自我保护（详细设计第 7/12 节）：带溯源标记的是已安装的技能副本——副本里的本脚本会把链接
+# 指向刚被备份走的旧目录，把安装弄坏。两个渠道的标记都检测（.malp-install.json 是本脚本
+# copy 安装的标记，.malpctl-install.json 是另一渠道 malpctl 写的——npm 渠道安装的副本同样
+# 不能在副本内运行本脚本）。定位到技能根后、任何参数解析与动作之前拒绝运行：升级用
+# malpctl install，或到源仓库里运行；任何参数（含 --uninstall、--help）都不产生副作用。
+if [ -f "$SKILL_ROOT/.malp-install.json" ] || [ -f "$SKILL_ROOT/.malpctl-install.json" ]; then
+  echo "[install] 这是已安装的技能副本（带溯源标记）——不能在副本内运行安装器；升级请用 malpctl install，或到源仓库里运行" >&2
   exit 1
 fi
 
@@ -111,6 +113,19 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
       echo "[install] 拒绝：$t 是指向 $(readlink "$t") 的软链（非本源）。确认后加 --force 重建" >&2
       return 1
     fi
+  elif [ -f "$t/.malpctl-install.json" ]; then
+    # 另一渠道（malpctl）写的有效溯源标记：互不认领对方的安装（详细设计第 12 节）——
+    # 无 --force 拒绝（提示切换渠道）；--force 覆盖之前先把对方的标记如实报出来，再整体备份
+    if [ "$FORCE" = 1 ]; then
+      echo "[install] 检测到另一渠道（malpctl）的溯源标记，覆盖前如实报出："
+      cat "$t/.malpctl-install.json"
+      backup="${t}.bak.${TS}"
+      mv "$t" "$backup" || return 1
+      echo "[install] 既有目录已备份 → $backup"
+    else
+      echo "[install] 拒绝：$t 是另一渠道（malpctl）装的——这是另一渠道装的，切换渠道请先在原渠道卸载再重装" >&2
+      return 1
+    fi
   elif [ -f "$t/.malp-install.json" ] && grep -q "\"skill\": \"$SKILL_NAME\"" "$t/.malp-install.json"; then
     # 拷贝幂等（详细设计第 7 节）：目标与源逐文件一致（溯源标记不算在内）→ 已是最新跳过、不产生备份
     if copies_equal "$SKILL_ROOT" "$t"; then
@@ -182,6 +197,11 @@ uninstall_one() {  # $1=目录名
     return 0
   fi
   if [ -e "$t" ]; then
+    if [ -f "${t}/.malpctl-install.json" ]; then
+      # 另一渠道（malpctl）写的有效标记：互不认领——卸载拒绝、目录与标记字节不变
+      echo "[install] 拒绝卸载：$t 是另一渠道（malpctl）装的——这是另一渠道装的，切换渠道请先在原渠道卸载再重装" >&2
+      return 1
+    fi
     echo "[install] 拒绝卸载：$t 存在但无本 skill 溯源标记（非本脚本安装）" >&2
     return 1
   fi
