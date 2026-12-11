@@ -20,6 +20,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+# 入口把标准流重配置为 UTF-8（详细设计第 4 节）：环境显式设了 PYTHONIOENCODING=gbk 时，
+# 标准流会跟随系统区域设置变 GBK；标准流被重定向成没有 reconfigure 方法的对象时安静跳过。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError, OSError):
+        pass
+
 sys.dont_write_bytecode = True   # 导入共享模块不在 scripts/ 下留 __pycache__
 from openlogos_reporter import run_cases  # noqa: E402（须在 sys.dont_write_bytecode 之后）
 
@@ -119,7 +127,8 @@ def run_sync(proj, skill=SKILL, dry=False):
     cmd = ["bash", str(Path(skill) / "scripts" / "sync.sh"), "--project", str(proj)]
     if dry:
         cmd.append("--dry-run")
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True,
+                       encoding="utf-8", errors="replace")   # 显式解码，不依赖调用方 locale
     return r.returncode, r.stdout + r.stderr
 
 
