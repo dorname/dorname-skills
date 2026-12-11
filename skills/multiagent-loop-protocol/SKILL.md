@@ -12,6 +12,25 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 - 信道全部 = 文件 + git + CLI，不依赖任何特定 harness / 引擎 / 服务；设计提炼自 OLP（octoscode 的 Outer-Loop Protocol）并全面直白化命名
 - 本 skill 是**入口**：init 把协议资产铺进目标项目后，各 agent 从项目文件读协议上岗（Claude 的 skill 对 Codex 不可见，协议必须落成项目文件）
 
+## 平台支持矩阵
+
+| 平台 | 等级 | 范围与限制 |
+|---|---|---|
+| Linux | 完整支持 | 已在本机验证 |
+| WSL | 完整支持 | 已在本机验证 |
+| macOS | 支持 | 静态核查通过；真实运行证据来自持续集成 |
+| Windows 原生 + Git Bash | 有条件支持 | 账本、同步、安装、铺设、手动拉起可用；worktree 隔离区需要能创建原生符号链接；herdr 信道未验证，缺省落手动清单 |
+| Windows 原生，无 Git for Windows | 不支持 | Claude Code 改用 PowerShell 工具，协议脚本依赖 POSIX shell |
+
+前提：Git、Bash、Python 3.8 及以上；自动拉起团队另需 herdr 与受支持的 CLI（Claude Code、Codex、Gemini）。
+
+### Windows 注意事项
+
+- 协议命令一律在 Git Bash 里执行，不支持 PowerShell。
+- worktree 隔离区需要能创建原生符号链接；建不出时脚本会回滚并报错（刚建的隔离区与分支一并删除）。处置办法二选一：Windows 开启「开发者模式」并在 Git Bash 里设 `MSYS=winsymlinks:nativestrict`；或不用隔离区，在主树内串行协作。
+- herdr 信道未在 Windows 上验证：team.sh 缺省落手动清单（operator 逐 agent 人工拉起）。
+- 安装器建不出真链接时自动改为拷贝安装；升级时重跑安装命令。
+
 ## 协议速览（30 秒）
 
 - **角色**：`operator`（人：定目标/终审/审批/可直派）→ `架构师`（architect：目标拆依赖图/拉起团队/里程碑复核/交付汇报——监督角色的规划形态，同受 R1-R9 约束）→ `监督 agent`（supervisor：拆单/唤醒/复验/裁决/归档）→ `执行 agent`（executor：认领/执行/ACK）
