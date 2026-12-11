@@ -1436,7 +1436,89 @@ def case_UT_S04_33(tmp):
     assert (proj / "AGENTS.md").read_bytes() == before, "需人工处理时文件字节应不变"
 
 
-# 1.8 npm 命令行与打包（用例由 #33～#39 落地）
+# 1.8 npm 命令行与打包
+
+# 假 Bash：把收到的参数（不含自身路径）逐行写入 STUB_BASH_LOG 指向的日志文件后以 0 退出——
+# 解释器取 sys.executable 的 shebang（运行时解析，不写死 python3），日志路径经环境变量传入。
+STUB_BASH_SOURCE = '''import os
+import sys
+
+log = os.environ["STUB_BASH_LOG"]
+with open(log, "a", encoding="utf-8", newline="") as f:
+    f.write("\\t".join(sys.argv[1:]) + "\\n")
+'''
+
+
+def make_stub_bash(tmp, name="recbin"):
+    """记录参数的假 Bash：<tmp>/<name>/bash 可执行；返回 (桩目录, 桩文件路径)。"""
+    bindir = Path(tmp) / name
+    bindir.mkdir(parents=True)
+    stub = bindir / "bash"
+    stub.write_bytes(("#!" + sys.executable + "\n" + STUB_BASH_SOURCE).encode("utf-8"))
+    stub.chmod(0o755)
+    return bindir, stub
+
+
+def case_UT_S04_40(tmp):
+    """init 与 sync 的转发与 Bash 定位：三个假 Bash 路径分别设 MALP_BASH 后执行
+    malpctl init <项目> 与 malpctl sync <项目>——记录参数的假 Bash 收到 init.sh 或
+    sync.sh 与对应参数；名为 System32/bash.exe 的候选被排除、不执行任何脚本；
+    不存在的路径退出码 1 且输出含 CLAUDE_CODE_GIT_BASH_PATH。用例直接以仓库为包根
+    运行 node bin/malpctl.js（假 Bash 只记录不执行，init.sh/sync.sh 不会真跑）。"""
+    base = Path(tmp)
+    proj = base / "proj"
+    proj.mkdir()
+    log = base / "bash.log"
+
+    def malpctl(*args, malp_bash):
+        # PATH 收窄到 node 所在目录：本机 PATH 可能挂着 WSL 挂载盘上的 Windows Git
+        #（git.exe），会经 interop 调起 Windows bash——那是平台噪声，不在本用例断言
+        # 范围；三种场景的候选只来自 MALP_BASH 与定位链的其余来源。
+        node_dir = os.path.dirname(shutil.which("node"))
+        extra = {"PATH": node_dir, "MALP_BASH": malp_bash, "STUB_BASH_LOG": str(log)}
+        code, out, err = run_bytes(["node", "bin/malpctl.js", *args], cwd=ROOT,
+                                   env=child_env(base, extra=extra))
+        return code, (out + err).decode("utf-8", errors="replace")
+
+    # 第一种：记录参数的假 Bash——init 与 sync 都透传脚本路径与对应参数
+    stub_dir, stub = make_stub_bash(base)
+    for sub in ("init", "sync"):
+        log.write_bytes(b"")
+        code, text = malpctl(sub, str(proj), malp_bash=str(stub))
+        assert code == 0, text
+        received = log.read_text(encoding="utf-8").splitlines()
+        hits = [l for l in received if f"{sub}.sh" in l]
+        assert hits, f"{sub}：假 Bash 未收到 {sub}.sh：{received}"
+        assert str(proj) in hits[-1], f"{sub}：应透传项目参数：{hits[-1]}"
+    # 第二种：名为 System32/bash.exe 的候选——WSL 启动器形态被排除，不执行任何脚本
+    log.write_bytes(b"")
+    sys32 = base / "winbin" / "System32"
+    sys32.mkdir(parents=True)
+    stub32 = sys32 / "bash.exe"
+    stub32.write_bytes(("#!" + sys.executable + "\n" + STUB_BASH_SOURCE).encode("utf-8"))
+    stub32.chmod(0o755)
+    code, text = malpctl("init", str(proj), malp_bash=str(stub32))
+    assert code == 1, text
+    assert log.read_bytes() == b"", "System32 形态的候选应被排除，不应执行任何脚本"
+    # 第三种：不存在的路径——定位全链失败，退出码 1 且指引含 CLAUDE_CODE_GIT_BASH_PATH
+    code, text = malpctl("init", str(proj), malp_bash=str(base / "nope" / "bash"))
+    assert code == 1, text
+    assert "CLAUDE_CODE_GIT_BASH_PATH" in text, text
+
+
+def case_UT_S04_41(tmp):
+    """无参数只打印帮助：退出码 0，输出用法（列出全部子命令）；HOME（用例临时目录）
+    下没有文件被创建——不隐式安装。"""
+    env = child_env(tmp)
+    code, out, err = run_bytes(["node", "bin/malpctl.js"], cwd=ROOT, env=env)
+    text = (out + err).decode("utf-8", errors="replace")
+    assert code == 0, text
+    for kw in ("用法：malpctl", "init", "sync", "install", "uninstall", "doctor", "version", "help"):
+        assert kw in text, f"用法应列出 {kw}：{text}"
+    assert os.listdir(tmp) == [], f"HOME 下不应有文件被创建：{os.listdir(tmp)}"
+
+
+# 打包检查（pack-check 与 npm run pack:check 由 #37 落地）
 # 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
@@ -1497,6 +1579,8 @@ CASES = [
     ("UT-S04-31", case_UT_S04_31),
     ("UT-S04-32", case_UT_S04_32),
     ("UT-S04-33", case_UT_S04_33),
+    ("UT-S04-40", case_UT_S04_40),
+    ("UT-S04-41", case_UT_S04_41),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
     ("ST-S04-01", case_ST_S04_01),

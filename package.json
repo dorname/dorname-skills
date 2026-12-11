@@ -1,0 +1,18 @@
+{
+  "name": "@dorname/multiagent-loop-protocol",
+  "version": "0.1.0",
+  "description": "MALP 多智能体循环协议（malp/v1）——三平台一致的协议命令 malpctl 与铺设工具",
+  "license": "Apache-2.0",
+  "bin": {
+    "malpctl": "bin/malpctl.js"
+  },
+  "files": [
+    "bin",
+    "skills/multiagent-loop-protocol",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
