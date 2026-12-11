@@ -664,6 +664,87 @@ def case_UT_S04_17(tmp):
     assert code != 0, "remove 后分支应不存在"
 
 
+INSTALL_SH = SKILL_SCRIPTS / "install.sh"
+SKILL_ROOT_SRC = SKILL_SCRIPTS.parent   # skills/multiagent-loop-protocol（安装源）
+
+
+def case_UT_S04_18(tmp):
+    """安装器回退为拷贝：链接桩在 PATH 首位、临时 HOME——install.sh --cli claude
+    首次退出 0，目标是带溯源标记的目录且标记含回退原因，输出含「已改为拷贝安装」；
+    第二次运行退出 0 且没有产生新的备份目录；--uninstall 卸载成功。"""
+    bindir = make_stub_ln(tmp)
+    home = Path(tmp) / "home"
+    home.mkdir()
+    env = child_env(tmp, extra={"STUB_LN_REAL": shutil.which("ln"),
+                                "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath),
+                                "HOME": str(home)})
+    target = home / ".claude" / "skills" / "multiagent-loop-protocol"
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude"], cwd=tmp, env=env)
+    assert rc == 0, out
+    assert "已改为拷贝安装" in out, out
+    assert target.is_dir() and not target.is_symlink(), "回退后目标应是真实目录"
+    mark = json.loads((target / ".malp-install.json").read_text(encoding="utf-8"))
+    assert mark.get("mode") == "copy" and mark.get("fallback"), f"标记应含回退原因：{mark}"
+    # 第二次运行：拷贝幂等（逐文件一致、溯源标记不算）→ 已是最新跳过、无新备份
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude"], cwd=tmp, env=env)
+    assert rc == 0, out
+    assert "已是最新" in out, out
+    assert list(home.glob(".claude/skills/*.bak.*")) == [], "第二次运行不应产生备份目录"
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude", "--uninstall"], cwd=tmp, env=env)
+    assert rc == 0, out
+    assert not target.exists(), "卸载后目标应不存在"
+
+
+def case_UT_S04_19(tmp):
+    """安装器拷贝幂等：临时 HOME、已用 --mode copy 安装——一致则「已是最新」且没有
+    备份；改动目标里的一个文件后再运行 → 产生备份并把该文件恢复为源内容。"""
+    home = Path(tmp) / "home"
+    home.mkdir()
+    env = child_env(tmp, extra={"HOME": str(home)})
+    target = home / ".claude" / "skills" / "multiagent-loop-protocol"
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude", "--mode", "copy"],
+                  cwd=tmp, env=env)
+    assert rc == 0, out
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude", "--mode", "copy"],
+                  cwd=tmp, env=env)
+    assert rc == 0 and "已是最新" in out, out
+    assert list(home.glob(".claude/skills/*.bak.*")) == [], "一致时不应产生备份"
+    victim = target / "scripts" / "install.sh"
+    victim.write_bytes(b"tampered\n")   # 改动目标里的一个文件（显式字节写出）
+    rc, out = run(["bash", str(INSTALL_SH), "--cli", "claude", "--mode", "copy"],
+                  cwd=tmp, env=env)
+    assert rc == 0, out
+    backups = list(home.glob(".claude/skills/multiagent-loop-protocol.bak.*"))
+    assert len(backups) == 1, f"不一致重装应恰好产生一个备份：{backups}"
+    assert victim.read_bytes() == (SKILL_SCRIPTS / "install.sh").read_bytes(), \
+        "重装后该文件应恢复为源内容"
+
+
+def case_UT_S04_46(tmp):
+    """已安装副本里的安装器拒绝运行：临时目录里的技能副本（copytree + 溯源标记）、
+    临时 HOME——副本 scripts/install.sh 以各种参数（含 --uninstall、--help）运行都
+    非 0 退出、输出含「malpctl install」与源仓库指引；临时 HOME 下没有创建任何链接
+    或目录；副本字节不变。"""
+    copy_root = Path(tmp) / "installed-copy"
+    shutil.copytree(SKILL_ROOT_SRC, copy_root)
+    write_lf(copy_root / ".malp-install.json", json.dumps(
+        {"skill": "multiagent-loop-protocol", "mode": "copy",
+         "source": "/somewhere/else", "installed_at": "2026-12-11T00:00:00Z"},
+        ensure_ascii=False) + "\n")
+    home = Path(tmp) / "home"
+    home.mkdir()
+    env = child_env(tmp, extra={"HOME": str(home)})
+    before = snapshot(copy_root)
+    for args in (["--cli", "claude"], ["--uninstall"], ["--help"], ["--mode", "copy"], []):
+        rc, out = run(["bash", str(copy_root / "scripts" / "install.sh")] + args,
+                      cwd=tmp, env=env)
+        assert rc != 0, f"参数 {args} 应拒绝运行：{out}"
+        assert "malpctl install" in out, f"参数 {args}：{out}"
+        assert "源仓库" in out, f"参数 {args}：{out}"
+    assert snapshot(copy_root) == before, "副本字节应不变"
+    assert list(home.iterdir()) == [], f"临时 HOME 下不应有新建：{list(home.iterdir())}"
+
+
 # 1.5 账本互斥锁
 
 def case_UT_S04_21(tmp):
@@ -775,10 +856,13 @@ CASES = [
     ("UT-S04-15", case_UT_S04_15),
     ("UT-S04-16", case_UT_S04_16),
     ("UT-S04-17", case_UT_S04_17),
+    ("UT-S04-18", case_UT_S04_18),
+    ("UT-S04-19", case_UT_S04_19),
     ("UT-S04-21", case_UT_S04_21),
     ("UT-S04-22", case_UT_S04_22),
     ("UT-S04-23", case_UT_S04_23),
     ("UT-S04-45", case_UT_S04_45),
+    ("UT-S04-46", case_UT_S04_46),
 ]
 
 

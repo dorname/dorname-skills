@@ -21,6 +21,14 @@ SKILL_ROOT="$(dirname "$SCRIPT_DIR")"
 
 [ -f "$SKILL_ROOT/SKILL.md" ] || { echo "[install] 源定位失败：$SKILL_ROOT 下无 SKILL.md（脚本勿单独复制出仓库运行）" >&2; exit 1; }
 
+# 自我保护（详细设计第 7 节）：带溯源标记的是已安装的技能副本——副本里的本脚本会把链接
+# 指向刚被备份走的旧目录，把安装弄坏。定位到技能根后、任何参数解析与动作之前拒绝运行：
+# 升级用 malpctl install，或到源仓库里运行；任何参数（含 --uninstall、--help）都不产生副作用。
+if [ -f "$SKILL_ROOT/.malp-install.json" ]; then
+  echo "[install] 这是已安装的技能副本（带 .malp-install.json 溯源标记）——不能在副本内运行安装器；升级请用 malpctl install，或到源仓库里运行" >&2
+  exit 1
+fi
+
 CLI="both"; MODE="link"; FORCE=0; UNINSTALL=0
 usage() {
   cat <<'EOF'
@@ -62,8 +70,22 @@ verify_one() {  # $1=目标路径：经目标读 SKILL.md 且 frontmatter name �
   return 0
 }
 
+copies_equal() {  # $1=源目录 $2=目标目录：逐文件字节一致（溯源标记文件不算在内）→ 0；否则 1
+  local src="$1" dst="$2" rel a b
+  a="$(cd "$src" && find . -type f ! -name '.malp-install.json' | LC_ALL=C sort)" || return 1
+  b="$(cd "$dst" && find . -type f ! -name '.malp-install.json' | LC_ALL=C sort)" || return 1
+  [ "$a" = "$b" ] || return 1   # 文件集合一致（溯源标记不算在内：目标恒有、源恒无）
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    cmp -s "$src/${rel#./}" "$dst/${rel#./}" || return 1   # 逐文件字节比较
+  done <<EOF
+$a
+EOF
+  return 0
+}
+
 install_one() {  # $1=目录名（.claude/.codex/.agents）
-  local sub="$1"
+  local sub="$1" mode="$MODE" fallback=""   # mode 为局部副本：回退为 copy 不污染全局 MODE（both 的下一个目标无需再试 ln）
   local base="${HOME}/${sub}/skills"
   local t="${base}/${SKILL_NAME}"
   local backup="" dest
@@ -71,7 +93,7 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
   mkdir -p "$base" || { echo "[install] 无法创建目录：$base" >&2; return 1; }
 
   # 幂等：本模式下已是目标形态 → 跳过
-  if [ "$MODE" = link ] && [ -L "$t" ] && [ "$(readlink "$t")" = "$SKILL_ROOT" ]; then
+  if [ "$mode" = link ] && [ -L "$t" ] && [ "$(readlink "$t")" = "$SKILL_ROOT" ]; then
     echo "[install] $t 已安装（link）——跳过"
     return 0
   fi
@@ -90,6 +112,11 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
       return 1
     fi
   elif [ -f "$t/.malp-install.json" ] && grep -q "\"skill\": \"$SKILL_NAME\"" "$t/.malp-install.json"; then
+    # 拷贝幂等（详细设计第 7 节）：目标与源逐文件一致（溯源标记不算在内）→ 已是最新跳过、不产生备份
+    if copies_equal "$SKILL_ROOT" "$t"; then
+      echo "[install] $t 已是最新——跳过"
+      return 0
+    fi
     backup="${t}.bak.${TS}"
     mv "$t" "$backup" || return 1
     echo "[install] 本脚本旧 copy 安装已备份 → $backup"
@@ -104,13 +131,25 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
     fi
   fi
 
-  # 安装动作
-  if [ "$MODE" = link ]; then
+  # 安装动作：link 建链后校验真伪——不是真符号链接（如 ln 桩改拷贝）就删掉被拷贝的目录，
+  # 改按拷贝模式安装，溯源标记记下回退原因（详细设计第 7 节）
+  if [ "$mode" = link ]; then
     ln -s "$SKILL_ROOT" "$t" || { echo "[install] ln -s 失败：$t" >&2; return 1; }
-  else
+    if [ ! -L "$t" ]; then
+      rm -rf "$t"   # 删掉被拷贝出来的目录，改按拷贝模式安装
+      mode="copy"
+      fallback="无法创建符号链接，链接模式已回退为拷贝安装"
+      echo "[install] 当前环境无法创建符号链接，已改为拷贝安装；升级时重跑安装命令"
+    fi
+  fi
+  if [ "$mode" = copy ]; then
     cp -R "$SKILL_ROOT" "$t" || { echo "[install] cp -R 失败：$t" >&2; return 1; }
-    printf '{"skill": "%s", "mode": "copy", "source": "%s", "installed_at": "%s"}\n' \
-      "$SKILL_NAME" "$SKILL_ROOT" "$(date -u +%FT%TZ)" > "${t}/.malp-install.json" \
+    {
+      printf '{"skill": "%s", "mode": "copy", "source": "%s", "installed_at": "%s"' \
+        "$SKILL_NAME" "$SKILL_ROOT" "$(date -u +%FT%TZ)"
+      [ -n "$fallback" ] && printf ', "fallback": "%s"' "$fallback"
+      printf '}\n'
+    } > "${t}/.malp-install.json" \
       || { echo "[install] 溯源标记写入失败：$t" >&2; rm -rf "$t"; return 1; }
   fi
 
@@ -123,7 +162,7 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
   fi
 
   [ -n "$backup" ] && echo "[install] 旧版备份保留在：$backup"
-  echo "[install] ✔ $t 安装完成（$MODE）"
+  echo "[install] ✔ $t 安装完成（$mode）"
   return 0
 }
 
