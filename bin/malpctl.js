@@ -70,15 +70,40 @@ function usable(p) {
 
 function gitFromPath() {
   // 在 PATH 上找 Git 的可执行文件；只认 Git for Windows 的 git.exe 形态——
-  // POSIX 系统的 git 与 Git Bash 无关，从这里推导不出目标 Bash。
+  // 返回 PATH 上**全部** git.exe（不遇首个就停）：真实 Git Bash 进程里 PATH 上首首个
+  // 是 mingw64\bin\git.exe，系统级安装的 cmd\git.exe 排在后面——每个都可能推导出正确的 Git 目录。
   const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const found = [];
   for (const d of dirs) {
     const cand = path.join(d, "git.exe");
     try {
-      if (fs.statSync(cand).isFile()) return cand;
+      if (fs.statSync(cand).isFile() && !found.includes(cand)) found.push(cand);
     } catch { /* 该目录没有，继续 */ }
   }
-  return null;
+  return found;
+}
+
+function gitDerivedCandidates(gitExes) {
+  // 对 PATH 上每个 git.exe 向上逐级（1～3 级父目录）推导 bin/bash.exe 与
+  // usr/bin/bash.exe——覆盖 cmd\git.exe（1 级上：bin、usr\bin）、bin\git.exe、
+  // mingw64\bin\git.exe（2 级上：usr\bin）、usr\bin\git.exe 等真实安装形态
+  const out = [];
+  for (const git of gitExes) {
+    let dir = path.dirname(git);
+    for (let up = 1; up <= 3; up++) {
+      dir = path.dirname(dir);
+      out.push(path.win32.join(dir, "bin", "bash.exe"));
+      out.push(path.win32.join(dir, "usr", "bin", "bash.exe"));
+    }
+  }
+  return out;
+}
+
+function pathBashExes() {
+  // PATH 上所有目录的 bash.exe 候选——真实 Git Bash 进程里 usr\bin\bash.exe 直接在
+  // PATH 上（常见安装位置之前就该试到）；System32 的 WSL 启动器由 usable() 统一排除
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  return dirs.map((d) => path.win32.join(d, "bash.exe"));
 }
 
 function locateBash() {
@@ -87,10 +112,25 @@ function locateBash() {
   if (process.env.MALP_BASH) candidates.push(process.env.MALP_BASH);
   if (process.env.CLAUDE_CODE_GIT_BASH_PATH) candidates.push(process.env.CLAUDE_CODE_GIT_BASH_PATH);
   if (process.platform === "win32") {
-    // Windows 导向的三个来源只在 Windows 上尝试——详细设计第 12 节的定位顺序面向 Windows
-    if (process.env.EXEPATH) candidates.push(path.join(process.env.EXEPATH, "bin", "bash.exe"));
-    const git = gitFromPath();
-    if (git) candidates.push(path.join(path.dirname(path.dirname(git)), "bin", "bash.exe"));
+    // Windows 导向的来源只在 Windows 上尝试——详细设计第 12 节的定位顺序：
+    // MALP_BASH → CLAUDE_CODE_GIT_BASH_PATH → EXEPATH → PATH 上的 Git 推导 →
+    // PATH 上非 System32 的 bash.exe → 常见安装位置（全部经 usable() 统一过滤）。
+    // 真实 Windows Git Bash 进程取证（MSYSTEM=MINGW64）：EXEPATH 本身已是 bin 目录
+    // （如 D:\develop_app\Git\bin）、PATH 上首个 git.exe 是 mingw64\bin\git.exe、
+    // usr\bin\bash.exe 直接在 PATH 上——下面三种来源都要覆盖这些形态。
+    if (process.env.EXEPATH) {
+      // EXEPATH 依次尝试自身（已是 bin 目录）、bin、usr/bin 与上级目录的对应形态
+      const parent = path.dirname(process.env.EXEPATH);
+      candidates.push(
+        path.join(process.env.EXEPATH, "bash.exe"),
+        path.join(process.env.EXEPATH, "bin", "bash.exe"),
+        path.join(process.env.EXEPATH, "usr", "bin", "bash.exe"),
+        path.win32.join(parent, "bin", "bash.exe"),
+        path.win32.join(parent, "usr", "bin", "bash.exe"),
+      );
+    }
+    candidates.push(...gitDerivedCandidates(gitFromPath()));
+    candidates.push(...pathBashExes());
     for (const dir of [
       "C:\\Program Files\\Git\\bin",
       "C:\\Program Files\\Git\\usr\\bin",
