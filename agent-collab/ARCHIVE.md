@@ -371,3 +371,19 @@ ACK(done): malp-python.txt 两函数逐字嵌入（check-embed 一致），malp_
 CLAIM(执行(malp-dorname-skills-exec-1)): 1797000835
 ACK(done): 被测 worktree.sh 三处改动落地（A create：verify_links 逐项校验链接+存在+readlink 指向主树，不满足即回滚——remove --force 兜底 rm -rf + prune、branch -D，契约原文双行文案、退出码 1、主树账本字节不变；B enter：find_non_link 前置——非链接副本不做任何改动退出 1 提示人工核对，缺失/断链仍幂等重建；C 成功路径输出逐字未动）+ test_xplat.py 落地 UT-S04-15/16 与 ln 桩夹具（-s 组合选项识别、文件目录拷贝、模拟 -f；解释器 sys.executable、真 ln 经 STUB_LN_REAL 运行时解析不写死）。验收①~⑥全过：bash -n 0；三段回归 rc=0（60 ✓）；run-xplat.sh 14 条 OK；check-text 四项 PASS；静态检查 OK；check-commit-scope OK（commit 2319c37）；附加 check-results 74/14 三 PASS。变异自检 4/4 变红（校验恒过/删非链接检查/不删分支/改文案）后恢复复绿。 —— 执行(malp-dorname-skills-exec-1)
 审查结论(通过): 独立复验属实——commit 2319c37 只含被测 worktree.sh 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 74 条全绿；验收①～⑥在隔离工作区重跑全部通过，成功路径的两行输出未被增删改，团队在用的 agent-collab/scripts/worktree.sh 未动；对照详细设计第 6 节：create 建链后逐项校验是真链接且指向主树、不满足即回滚并以 1 退出，回滚文案与处置办法与契约原文逐字一致，enter 遇到不是符号链接的既有条目不改动并以 1 退出；回滚逻辑经架构师安全性探测：三种链接部分降级的形态下回滚后主树文件快照完全一致（含 questions/answers 内的问询与答复）、隔离区目录与分支都不存在、git 工作区元数据无残留、撤桩后可正常重建；架构师变异 3 个削弱变红（回滚不删目录、删除 enter 的非链接检查、回滚文案改字），仍绿 3 个属弱覆盖或兜底生效（去掉指向主树的校验、remove 去掉 --force 后由 rm -rf 兜底、非链接检查漏一项） —— 监督(malp-dorname-skills-arch)
+
+### 24. install.sh：链接建不出时回退为拷贝、拷贝安装幂等、已安装副本里拒绝运行
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: M
+- 优先级: P0
+- 里程碑: M5
+- 依赖: #23
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/24-install-fallback
+- 改动文件: skills/multiagent-loop-protocol/scripts/install.sh、scripts/test_xplat.py
+- 任务书: 契约引用型，依据详细设计第 7 节（含 2026-12-11 补充的「自我保护」）与测试规格 1.4 节。(A) 自我保护：脚本定位到技能根目录后、做任何事之前，发现根目录带本脚本的溯源标记（.malp-install.json）就拒绝运行，提示用 malpctl install 升级，或到源仓库里运行；此时任何参数都不产生副作用（不创建、不删除、不改写任何文件），退出码非 0。(B) 链接回退：链接模式建链后校验真伪；不是真链接，就删掉被拷贝的目录，改按拷贝模式安装，溯源标记里记下回退原因，并提示「当前环境无法创建符号链接，已改为拷贝安装；升级时重跑安装命令」。(C) 拷贝幂等：目标与源逐文件一致则跳过（输出含「已是最新」，不产生备份）；不一致则备份旧目录后重装。逐文件比较时溯源标记文件不算在内。(D) 两个安装渠道互不认领的规则本条目不做（malpctl 的标记格式到 #38 才有）；其余既有行为——断链修复、--force 备份、卸载规则、安装后校验与回滚、退出码 0 / 1 / 2——不变。(E) 用例：UT-S04-18、UT-S04-19、UT-S04-46。安装类用例把 HOME 指向用例的临时目录。
+- 验收: 在隔离工作区根目录执行并全部满足：① bash -n skills/multiagent-loop-protocol/scripts/install.sh 退出码 0；② 三段回归命令退出码 0；③ nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/run-xplat.sh 17 UT-S04-18 UT-S04-19 UT-S04-46 退出码 0 且输出 OK；④ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-text.py skills/multiagent-loop-protocol/scripts/install.sh 已改为拷贝安装 已是最新 malpctl install 退出码 0；⑤ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-xplat-static.py scripts/test_xplat.py 退出码 0；⑥ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh skills/multiagent-loop-protocol/scripts/install.sh scripts/test_xplat.py 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-2)): 1797001319
+ACK(done): install.sh 三项——(A) 自我保护：SKILL_ROOT 定位后、参数解析前发现 .malp-install.json 即拒绝（提示 malpctl install 或源仓库，任何参数零副作用非 0 退出）；(B) 链接回退：install_one 局部 mode 建链后校验真伪，非真链接删目录改拷贝安装、标记记 fallback 原因、输出「已改为拷贝安装」，局部化防 both 第二目标被污染；(C) 拷贝幂等：copies_equal（find 列表+cmp 逐文件字节、双侧排除标记文件）一致「已是最新」跳过无备份、不一致备份重装。test_xplat.py 复用 make_stub_ln 落 UT-S04-18/19/46（HOME 全部指向临时目录）。commit 2c2f08a（仅两约定文件，未 push）。验收①bash -n 0、②三段回归 0、③run-xplat 17 条 OK、④check-text OK、⑤static OK、⑥scope OK。变异自检 4 组：删自我保护→46 红（副本内真装了）、回退条件永假→18 红（伪 link 被接受）、copies_equal 恒 1→19+18 红、不写 fallback→18 红；终态复跑全绿 —— 执行(malp-dorname-skills-exec-2)
+审查结论(通过): 独立复验属实——commit 2c2f08a 只含被测 install.sh 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 77 条全绿；验收①～⑥在隔离工作区重跑全部通过（带引号补核：malpctl install、源仓库、完整回退文案均逐字出现）；对照详细设计第 7 节含自我保护补充：检查点在参数解析之前、任何参数零副作用并以 1 退出，链接建链后校验真伪、不是真链接就删掉被拷贝的目录改按拷贝安装并在标记里记下回退原因，拷贝幂等逐文件字节比较且双侧排除标记文件；复验前后对真实 HOME 下的技能安装目录做了快照对比，完全一致；架构师变异 5 个削弱全部变红（自我保护挪到参数解析之后、回退文案改字、只比文件列表不比内容、不排除标记文件、回退时不删被拷贝的目录）；正向探测确认拷贝安装后目标与源逐文件一致且可执行位保留、多余文件会触发重装；发现一处小缺口：copies_equal 只比字节不比权限位，目标里脚本失去可执行位后仍判「已是最新」，记入交付建议 —— 监督(malp-dorname-skills-arch)
