@@ -47,10 +47,26 @@ function isExecutablePath(p) {
   return p.startsWith(`${SKILL_DIR}/scripts/`) || p.startsWith("bin/");
 }
 
-function checkAll(root, files, pkg) {
+function checkAll(root, files, pkg, modeOf) {
   // 打包内容的核心检查（缺省流程与 --self-test 共用这一份判定）：
-  // root=包根目录，files=打包清单的相对路径数组，pkg=package.json 解析对象。
+  // root=包根目录，files=打包清单的相对路径数组，pkg=package.json 解析对象，
+  // modeOf(rel)=可选的可执行位来源——Windows NTFS 的 fs.statSync 恒无 0o111 位，
+  // 由调用方经 git ls-files -s 读取 Git 索引 POSIX 模式传入（Windows 上 git 索引
+  // 精确保留 100755/100644）；缺省（Linux/macOS）读 fs.statSync(p).mode 并以
+  // fs.accessSync(p, X_OK) 校验，行为与原实现一致。
   // 返回违规数组：[{ rule, detail }]，为空即全部通过。
+  if (typeof modeOf !== "function") {
+    modeOf = (rel) => {
+      const p = path.join(root, rel);
+      let mode = fs.statSync(p).mode;
+      try {
+        fs.accessSync(p, fs.constants.X_OK);
+      } catch {
+        mode &= ~0o111;   // accessSync 不通过：按不可执行（与原 ⑤ 的判定一致）
+      }
+      return mode;
+    };
+  }
   const problems = [];
   const fail = (rule, detail) => problems.push({ rule, detail });
 
@@ -88,7 +104,7 @@ function checkAll(root, files, pkg) {
       continue;
     }
     if (data.includes(0x0d)) lfBad.push(rel);   // CRLF 或裸 CR 都算 LF 违规
-    if (isExecutablePath(rel) && !(fs.statSync(p).mode & 0o111)) execBad.push(rel);
+    if (isExecutablePath(rel) && !((modeOf(rel) || 0) & 0o111)) execBad.push(rel);
     const text = data.toString("utf-8");
     if (ABS_PATH_RE.test(text)) absBad.push(rel);   // 两个独立 if：同文件同含两类问题时都报
     if (CREDENTIAL_RES.some((re) => re.test(text))) credBad.push(rel);
@@ -119,13 +135,13 @@ function checkAll(root, files, pkg) {
     }
   }
 
-  // ⑤ bin 映射目标存在且可执行
+  // ⑤ bin 映射目标存在且可执行（可执行判定统一走 modeOf：Windows 走 Git 索引 POSIX 模式）
   const binMap = (pkg && pkg.bin) || {};
   for (const [binName, rel] of Object.entries(binMap)) {
     const p = path.join(root, rel);
     let exec = false;
     try {
-      exec = fs.statSync(p).isFile() && fs.accessSync(p, fs.constants.X_OK) === undefined;
+      exec = fs.statSync(p).isFile() && Boolean((modeOf(rel) || 0) & 0o111);
     } catch { /* 不存在即不可执行 */ }
     if (!exec) fail("bin 映射", `${binName} → ${rel} 不存在或不可执行`);
   }
@@ -207,10 +223,12 @@ function buildPackageCopy(dst) {
 }
 
 function enumerate(root) {
-  // 副本的文件清单（等价于 npm 清单的相对路径形态）
+  // 副本的文件清单（等价于 npm 清单的相对路径形态）；跳过 .git——--self-test 在
+  // Windows 副本里会建最小 Git 索引，.git 目录不能进清单
   const out = [];
   const walk = (dir, rel) => {
     for (const name of fs.readdirSync(dir).sort()) {
+      if (dir === root && name === ".git") continue;
       const p = path.join(dir, name);
       const r = rel ? `${rel}/${name}` : name;
       if (fs.statSync(p).isDirectory()) walk(p, r);
@@ -219,6 +237,40 @@ function enumerate(root) {
   };
   walk(root, "");
   return out;
+}
+
+function gitIndexModeOf(root) {
+  // Windows：经 git ls-files -s 读取 root 的 Git 索引 POSIX 模式映射（rel → 八进制
+  // mode 解析为数字）——NTFS 的 fs.statSync 恒 0o100666 无 0o111 位，而 git 索引
+  // 精确保留 100755/100644。索引读不到（如 root 非 git 仓库）返回 null，调用方回退
+  // fs.statSync 缺省判定。
+  const r = spawnSync("git", ["-c", "core.quotePath=false", "ls-files", "-s"], {
+    cwd: root, encoding: "utf-8", timeout: 60000, maxBuffer: 32 * 1024 * 1024,
+  });
+  if (r.status !== 0) return null;
+  const map = {};
+  // 行格式：<mode> <hash> <stage>\t<path>，mode 为八进制文本
+  for (const line of r.stdout.split("\n")) {
+    const m = line.match(/^(\d+) [0-9a-f]+ (\d+)\t(.+)$/);
+    if (m) map[m[3]] = parseInt(m[1], 8);
+  }
+  return (rel) => (map[rel] !== undefined ? map[rel] : 0);
+}
+
+function seedGitIndex(dst, execRel) {
+  // Windows 副本的最小 Git 索引：init + add -A + 对可执行路径 update-index --chmod=+x；
+  // execRel 为 null 时是「丢失可执行位」变异——对该路径 update-index --chmod=-x
+  if (process.platform !== "win32") return;   // POSIX 照旧用 fs.chmod，不需要索引
+  const git = (gitArgs) => {
+    const r = spawnSync("git", gitArgs, { cwd: dst, encoding: "utf-8", timeout: 60000, maxBuffer: 32 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`git ${gitArgs.join(" ")} 失败：${r.stderr}`);
+  };
+  git(["init", "-q"]);
+  git(["add", "-A"]);
+  for (const rel of enumerate(dst)) {
+    if (isExecutablePath(rel)) git(["update-index", "--chmod=+x", rel]);
+  }
+  if (execRel) git(["update-index", "--chmod=-x", execRel]);
 }
 
 function selfTest() {
@@ -235,7 +287,13 @@ function selfTest() {
       fs.writeFileSync(p, fs.readFileSync(p, "utf-8").replace(/\n/g, "\r\n"));
     }, "全 LF"],
     ["丢失可执行位", (dst) => {
-      fs.chmodSync(path.join(dst, BIN_TARGET), 0o644);
+      // Windows NTFS 无 POSIX 位：经 Git 索引把 bin 目标标为不可执行（modeOf 从索引读取）；
+      // POSIX 照旧 fs.chmod
+      if (process.platform === "win32") {
+        seedGitIndex(dst, BIN_TARGET);
+      } else {
+        fs.chmodSync(path.join(dst, BIN_TARGET), 0o644);
+      }
     }, "可执行位"],
     ["超长的 compatibility", (dst) => {
       const p = path.join(dst, SKILL_MD);
@@ -281,11 +339,15 @@ function selfTest() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pack-check-self-"));
   let ok = true;
   try {
+    // Windows 上 modeOf 走 Git 索引 POSIX 模式；Linux/macOS 为 undefined（fs.statSync 缺省）
+    const win = process.platform === "win32";
     // 先对一份未变异的干净副本跑同一套检查：基线必须 0 违规——否则副本被白名单外
     // 内容污染，各项「命中」都是假绿，自检直接报错退出 1
     const baseline = path.join(tmp, "baseline");
     const basePkg = buildPackageCopy(baseline);
-    const baselineProblems = checkAll(baseline, enumerate(baseline), basePkg);
+    seedGitIndex(baseline, null);
+    const baselineModeOf = win ? gitIndexModeOf(baseline) : undefined;
+    const baselineProblems = checkAll(baseline, enumerate(baseline), basePkg, baselineModeOf);
     if (baselineProblems.length) {
       process.stderr.write("[pack-check] --self-test 干净副本基线自带违规（自检会假绿）：" +
         baselineProblems.map((p) => `${p.rule}：${p.detail}`).join(" | ") + "\n");
@@ -295,8 +357,10 @@ function selfTest() {
     for (const [name, mutate, expectedRule] of cases) {
       const dst = path.join(tmp, `case-${i++}`);
       const pkg = buildPackageCopy(dst);
+      seedGitIndex(dst, null);
       mutate(dst, pkg);
-      const problems = checkAll(dst, enumerate(dst), pkg);
+      const problems = checkAll(dst, enumerate(dst), pkg,
+        win ? gitIndexModeOf(dst) : undefined);
       const hit = problems.some((p) => p.rule === expectedRule);
       if (hit) {
         process.stdout.write(`✓ 自检命中：${name}（规则：${expectedRule}）\n`);
@@ -307,7 +371,13 @@ function selfTest() {
       }
     }
   } finally {
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Windows 的 .git/objects 可能含只读文件：放宽写位 + 重试，避免 EPERM 残留
+    for (const name of fs.readdirSync(tmp)) {
+      try {
+        fs.chmodSync(path.join(tmp, name), 0o755);
+      } catch { /* 清理兜底失败不掩盖主流程结果 */ }
+    }
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   if (!ok) {
     process.stderr.write("[pack-check] --self-test 存在未命中的违规场景\n");
@@ -323,7 +393,9 @@ function main(argv) {
   }
   const files = npmManifest();
   const pkg = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, "package.json"), "utf-8"));
-  const problems = checkAll(PKG_ROOT, files, pkg);
+  // Windows：可执行位经 Git 索引 POSIX 模式（NTFS 无 0o111 位）；索引读不到回退 statSync
+  const modeOf = process.platform === "win32" ? gitIndexModeOf(PKG_ROOT) : undefined;
+  const problems = checkAll(PKG_ROOT, files, pkg, modeOf);
   if (problems.length) {
     for (const p of problems) {
       process.stderr.write(`[pack-check] 违规（${p.rule}）：${p.detail}\n`);
