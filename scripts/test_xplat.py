@@ -1358,6 +1358,35 @@ NEW_SEGMENT = current_segment_lines()          # 当前版本的正文（首行�
 NEW_BLOCK_LINES = NEW_SEGMENT + [END_MARK]     # 新标记块（sync.sh 写入的形态）
 
 
+def case_UT_S04_31(tmp):
+    """白名单 14 条：permissions.sh --tool claude 执行两次——白名单含统一入口的两种
+    路径写法（malp 后一个空格再接星号）、原有 12 条仍在；第二次运行不产生改动；
+    --remove 能移除新增的两条（随常量集整体移除）。"""
+    base = Path(tmp)
+    proj = base / "proj"
+    proj.mkdir()
+    env = child_env(base)
+    argv = ["bash", str(SKILL_SCRIPTS / "permissions.sh"), "--tool", "claude",
+            "--project", str(proj)]
+    settings = proj / ".claude" / "settings.json"
+    rc, out = run(argv, cwd=base, env=env)
+    assert rc == 0, out
+    allow = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert "Bash(bash agent-collab/scripts/malp *)" in allow, allow
+    assert "Bash(bash */agent-collab/scripts/malp *)" in allow, allow
+    assert len(allow) == 14, f"白名单应为 14 条：{allow}"
+    rc, out = run(argv, cwd=base, env=env)
+    assert rc == 0 and "无需变更（幂等）" in out, out
+    allow2 = json.loads(settings.read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert allow2 == allow, "第二次运行不应产生改动"
+    rc, out = run(argv + ["--remove"], cwd=base, env=env)
+    assert rc == 0, out
+    data = json.loads(settings.read_text(encoding="utf-8")) if settings.exists() else {}
+    allow3 = (data.get("permissions") or {}).get("allow", [])
+    assert "Bash(bash agent-collab/scripts/malp *)" not in allow3, allow3
+    assert "Bash(bash */agent-collab/scripts/malp *)" not in allow3, allow3
+
+
 def case_UT_S04_32(tmp):
     """历史版本块升级：两份 AGENTS.md——一份是登记表里最新历史版本的块，升级后等于
     新块；另一份同版本且标题后夹两行自定义内容，升级后为新块加保留下来的两行，
@@ -1465,6 +1494,7 @@ CASES = [
     ("UT-S04-28", case_UT_S04_28),
     ("UT-S04-29", case_UT_S04_29),
     ("UT-S04-30", case_UT_S04_30),
+    ("UT-S04-31", case_UT_S04_31),
     ("UT-S04-32", case_UT_S04_32),
     ("UT-S04-33", case_UT_S04_33),
     ("UT-S04-45", case_UT_S04_45),

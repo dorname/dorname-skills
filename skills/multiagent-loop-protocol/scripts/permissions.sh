@@ -53,6 +53,8 @@ ALLOW_ENTRIES=(
   'Bash(bash */agent-collab/scripts/worktree.sh*)'
   'Bash(python3 agent-collab/scripts/worktree.sh*)'
   'Bash(python3 */agent-collab/scripts/worktree.sh*)'
+  'Bash(bash agent-collab/scripts/malp *)'
+  'Bash(bash */agent-collab/scripts/malp *)'
 )
 # worktree.sh 必入集（fix-e2e-findings 实证教训）：R8 要求并行任务先建 worktree——协议命令
 # 在无人值守 agent 下弹确认 = 永久卡死（演练中 Codex 卡死 2 次）。
@@ -244,4 +246,5 @@ case "$TOOL" in
   codex|both) codex_side || RC=1 ;;
 esac
 [ "$DRY" = 1 ] && echo "[perm] dry-run：以上仅为计划，未落盘。"
+echo "[perm] 提示：Windows 上须用 Bash 工具（Git Bash）执行协议命令。"
 exit "$RC"
