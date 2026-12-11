@@ -484,3 +484,19 @@ ACK(done): 注入段升 10 条落地——onboarding.md 只动四处（三处命
 CLAIM(执行(malp-dorname-skills-exec-2)): 1797006021
 ACK(done): ALLOW_ENTRIES 12→14 条（新增统一入口两写法，逐字含 malp 后空格接星号，既有 12 条原样，纪律不变未入 git push/openlogos 类），main 尾部补「Windows 上须用 Bash 工具（Git Bash）执行协议命令」提示；--remove 按常量集自然移除新条目（用例核对）；#22 的解释器发现与换行保持零回退（双探针把关）。test_xplat.py 落 UT-S04-31（两次运行幂等 + remove 核对，仅假项目 --project 调用）。commit ddf96ff（仅两约定文件，未 push）。验收①四段回归 0（S04 35 条全绿）、②run-xplat 35 OK、③计数 14、④check-text 全 PASS、⑤双探针四场景 PASS（先跑）、⑥static OK、⑦scope OK。变异 2 组：删两新常量→③红+31 红（--remove 段同覆盖）、删提示行→④红（守护词是「Git Bash」，Windows 一词无区分度已记录）；终态全绿 —— 执行(malp-dorname-skills-exec-2)
 审查结论(通过): 独立复验属实——commit ddf96ff 只含被测 permissions.sh 与 scripts/test_xplat.py、未 push，已快进合并回 main，合并后主树四段回归 95 条全绿；验收①～⑦在隔离工作区重跑全部通过（四段回归、S04 回归 35 条、白名单 14 条、四项文本、解释器发现与换行保持两个探针各四场景、静态核对、提交范围），#22 的两项能力没有回退，本仓库权限配置未被触碰，常量集里没有任何人类确认点类命令；两条新条目与测试规格原文逐字一致；架构师变异 7 个全部变红（删两条新条目、去掉空格使匹配面变宽、通配挪位、删一条既有条目、--remove 时特判不移除、提示行改字、删提示行）；正向探测确认白名单最终是 12 条既有加 2 条新增、--dry-run 打印提示但不落盘、--remove 能移除全部条目 —— 监督(malp-dorname-skills-arch)
+
+### 32. SKILL.md：安装方式、铺设方式与统一入口说明；切片 2 收口核对
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: M
+- 优先级: P0
+- 里程碑: M6
+- 依赖: #28, #29, #30, #31
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/32-skill-entry-docs
+- 改动文件: skills/multiagent-loop-protocol/SKILL.md
+- 任务书: 契约引用型，依据详细设计第 2、3、9、10 节。(A) 安装方式：git clone 仓库后运行 install.sh（给出命令），保留对 --cli、--mode copy、--force、--uninstall 的说明；注明建不出符号链接时会自动改为拷贝安装。(B) 铺设方式改为「运行 init.sh，再核对输出里需要人工处理的项」，给出命令；OpenLogos 项目的未完成项如何处理照第 9 节第 2 步写。(C) 统一入口说明：malp 的子命令表照第 3 节；协议脚本个数由 7 个改为 9 个（脚本速查、同步说明、已知局限里凡出现「7 个」的地方一并更正）；文档里凡出现 python3 … 命令的地方，旁边都给出统一入口的等价写法；注明旧写法继续有效。(D) #26 的平台支持矩阵与 Windows 注意事项保留；frontmatter 本条目不动（元数据归 #40）。(E) 收口核对：四段回归全绿。本条目是切片 2 到切片 3 的汇点，归档后架构师做里程碑复核。
+- 验收: 在隔离工作区根目录执行并全部满足：① 四段回归命令退出码 0；② python3 /home/kyle/dorname-skills/agent-collab/briefs/check-results.py 95 35 退出码 0；③ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-text.py skills/multiagent-loop-protocol/SKILL.md install.sh init.sh malp status malp claim 'malp ask' '9 个协议脚本' --absent '7 个协议脚本' 退出码 0；④ frontmatter 未动：python3 -c "import subprocess;p='skills/multiagent-loop-protocol/SKILL.md';a=subprocess.run(['git','show','main:'+p],capture_output=True).stdout.decode('utf-8');b=open(p,encoding='utf-8').read();f=lambda t:t.split('---')[1];print(f(a)==f(b))" 输出 True；⑤ nice -n 19 python3 scripts/lint_skills.py 退出码 0；⑥ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh skills/multiagent-loop-protocol/SKILL.md 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-1)): 1797006427
+ACK(done): SKILL.md 与实现对齐收口——(A) 安装块补 git clone 步骤与拷贝安装回退注明（保留四参数说明）；(B) 新增项目铺设块（init.sh 命令 + 核对人工项 + OpenLogos 未完成项三点照第 9 节第 2 步）+ 模式 init 八步改写为 init.sh 行为说明（第 1 步一致转 sync、第 3 步清单 9 个、第 4 步 OpenLogos 三点、第 5 步经 sync 注入与主控声明、第 8 步白名单 14 条）；(C) 新增统一入口块（malp status/claim/ask 示例 + 子命令表照第 3 节 + 未知子命令 2 + 旧写法有效）+ 速查表补 malp/init.sh 两行 + lint.py 校验行旁给 malp check 等价写法；(D) 全部旧数字更正（9 个协议脚本、9 协议脚本复制、白名单 14 条两处）grep 复核零残留；平台矩阵与 Windows 注意事项及 frontmatter 一字节未动。验收①~⑥全过：四段回归 rc=0（95 ✓）；check-results 95/35 三 PASS；check-text 九项 PASS（含 --absent 7 个协议脚本）；frontmatter 比对 True；lint_skills rc=0；check-commit-scope OK（commit 8cbd2b9）。变异自检 4/4 变红（9→7 回退/删统一入口块/frontmatter 动字/name 大写）后恢复复绿。 —— 执行(malp-dorname-skills-exec-1)
+审查结论(通过): 独立复验属实——commit 8cbd2b9 只含 skills/multiagent-loop-protocol/SKILL.md、未 push，已快进合并回 main，合并后主树四段回归 95 条全绿；验收①～⑥在隔离工作区重跑全部通过；架构师逐项核对文档与已归档实现：安装块的四参数与回退文案同 install.sh 用法一致，模式 init 八步与 init.sh 的实际行为逐条一致，统一入口块与速查表列出的子命令恰好等于 malp 的 case 分支，旧数字（7 个协议脚本、7 协议脚本复制、白名单 12 条）零残留，文档里唯一一处 python3 命令旁给了 malp check 等价写法；平台支持矩阵逐字照契约、与 Windows 注意事项两节逐字未动，frontmatter 未动；附注：复验时实测发现 #29 的实现与契约第 9 节第 2 步有出入——OpenLogos 项目的「未完成，需 operator 处理」打印在输出第 24 行、之后还有 91 行，不在输出末尾，已另立 #41 修正；本条目的文档写的是「输出末尾」，与契约一致 —— 监督(malp-dorname-skills-arch)
