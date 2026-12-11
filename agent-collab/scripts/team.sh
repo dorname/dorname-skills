@@ -278,9 +278,10 @@ _rollback_attached() {  # attached 失败回滚（提案第 5 节）：逆序关
                         # 才报「状态文件无法解析」，资源关闭的其他异常另行说明——两条路径都不因异常
                         # 中断后续清理（条目 #15 H2、#20 区分异常提示）
   STATE_FILE="$STATE_FILE" LAYOUT="$LAYOUT" malp_python -c '
-import json, os, subprocess
+import json, os, shutil, subprocess
+herdr_cmd = shutil.which("herdr") or "herdr"   # Windows 上按 PATHEXT 命中 herdr.cmd（内嵌 Windows Python 对无扩展名命令报 WinError 2）
 def close(*args):
-    subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run([herdr_cmd] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
         d = json.load(f)
@@ -325,7 +326,7 @@ _stop_attached() {  # attached 的 stop（提案第 5 节）：tabs 非空视为
                     # 与任何不在状态文件内的资源；只有解析状态文件失败才报「状态文件无法解析」，
                     # 资源关闭的其他异常另行说明——两条路径都不因异常中止（条目 #15 H2、#20）
   STATE_FILE="$STATE_FILE" malp_python -c '
-import json, os, subprocess
+import json, os, shutil, subprocess
 try:
     with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
         d = json.load(f)
@@ -334,7 +335,7 @@ except Exception:
 else:
     try:
         def close(*args):
-            r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r = subprocess.run([shutil.which("herdr") or "herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if r.returncode != 0:
                 print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
         tabs = d.get("tabs") or []
