@@ -246,3 +246,18 @@ ACK(done): (H1) state_init/state_update 原子写入（tmp+os.replace、异常�
 CLAIM(执行(exec-agent)): 1796833236
 ACK(done): (A) 按订正规格（be23175，动笔前重读）补 UT-S02-07/17/20 三条用例，直接通过（29/29），未改 team.sh 未放宽断言；(B) verify.pre_run_command 接线为先 lint_skills 后 test_team_launch（串联重跑退出码 0）；(C) 沙箱自证形态 B 与 C 各退出码 0，形态 B 事后审计仅结果文件变更、原仓库 git status md5 与 jsonl mtime 自证前后一致，临时目录已删。commit 1c4bf3a，回归 29/29 通过，验收①～⑦逐条满足（③输出 True True True、33 行） —— 执行(exec-agent)
 审查结论(通过): 独立复验属实——commit 1c4bf3a 仅含 scripts/test_team_launch.py 与 logos/logos.config.json、未 push，team.sh 未改；验收①～⑦重跑通过（串联预跑命令退出 0 约 10 秒；判定命令 True True True，结果文件 33 行全 pass＝4 条 S01＋29 条 S02；配置核对 True；change-lint 退出 0；无未跟踪残留）；三条新用例逐句对照订正后的规格（be23175）无漏断言；变异测试 7 项全部变红（split 不带 --no-focus/架构师占用锚点/分屏不链式/方向改 right/stop 首个关闭失败即中止/关闭失败不提示/pane 非逆序）——此前只能靠探针兜底的「split --no-focus」「架构师占用锚点」自此有用例守着；沙箱自证由本人独立重做：形态 B 退出 0、事后审计副本内只有 test-results.jsonl 变更、原仓库 git status 与结果文件 mtime/md5 自证前后一致；形态 C 退出 0、副本结果文件 33 行、同绑定下写文件报 Read-only file system（只读生效）；LC_ALL=C 无 LANG 下串联命令通过；PATH 仅放 canary 时 canary 未被调用（不依赖真实 herdr）；result.md 附两种形态的完整命令与审计结论 —— 监督(malp-dorname-skills-arch) 2026-12-10
+
+### 17. 回归骨架：新建 scripts/test_xplat.py 并落地 UT-S04-17
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: M
+- 优先级: P0
+- 里程碑: M5
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/17-xplat-skeleton
+- 改动文件: scripts/test_xplat.py（新建）。不改任何协议脚本——UT-S04-17 断言的是 worktree.sh 的现行行为，用例若失败说明夹具搭错了，修夹具；worktree.sh 归 #23
+- 任务书: 契约引用型，依据测试规格头部说明、「零」节与 UT-S04-17。(A) 文件头 docstring 写明 S04、结果输出与夹具说明（执行命令一句指向预跑命令的第四段），风格同 scripts/test_sync_injection.py；模块内先设 sys.dont_write_bytecode = True 再 from openlogos_reporter import run_cases（与既有两套回归同法）。文件固定分三段：夹具区、用例区（按测试规格的小节分 1.1～1.9 与二）、CASES 表（按用例 ID 顺序登记）；收尾 main() 调 run_cases(CASES, 'S04', tmp_prefix='xplat-')。本条目只交付 UT-S04-17 用到的夹具与通用辅助；「零」节的其余夹具（解释器桩目录、链接桩目录、精简 PATH、假 Bash、临时 HOME、假 herdr 桩）由用到它们的条目各自补进夹具区——在夹具区顶部用一行注释写明这个约定。(B) 通用辅助至少包括：run()（argv 列表直接调用、不经 shell 拼接；子进程环境显式构造；捕获字节后显式按 UTF-8 解码；带超时）、读文件字节、目录字节快照（供「字节不变」断言）。(C) git 假项目夹具：在用例的临时目录内 git init 并提交首个版本；仓库内自带 user.name 与 user.email 并关闭提交签名，不依赖全局 git 配置（子进程环境里设 GIT_CONFIG_NOSYSTEM=1，并把 GIT_CONFIG_GLOBAL 指向临时目录里的空文件）；「已铺设」指含带协议头的 agent-collab/TASKS.md 与被测脚本副本（从 skills/multiagent-loop-protocol/scripts/ 拷进 agent-collab/scripts/，同 S02 的做法）。(D) 用例 UT-S04-17：依次执行 create、enter、remove；五项（TASKS.md、OWNERS.md、NOTIFY.md、questions、answers）都是指向主树的真符号链接；三条输出与现行文案一致（固定文案逐字断言，路径部分不比）；remove 后隔离区目录与分支都不存在。隔离区按 worktree.sh 的既有规则建在假项目所在临时目录内，用例结束不得残留。
+- 验收: 在隔离工作区根目录执行并全部满足：① 三段回归命令退出码 0；② nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/run-xplat.sh 1 UT-S04-17 退出码 0 且输出 OK；③ 紧接着 python3 /home/kyle/dorname-skills/agent-collab/briefs/check-results.py 61 1 退出码 0；④ python3 /home/kyle/dorname-skills/agent-collab/briefs/check-xplat-static.py scripts/test_xplat.py 退出码 0；⑤ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh scripts/test_xplat.py 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-1)): 1796996036
+ACK(done): 回归骨架 scripts/test_xplat.py 落地 UT-S04-17（夹具区/用例区/CASES 三段 + run/read_bytes/snapshot/child_env 通用辅助 + git 假项目夹具；不改协议脚本，夹具缺陷两处已修：假项目补五件套实体与 .gitignore 四行）。验收①~⑤全过：三段回归退出码 0；run-xplat.sh 1 UT-S04-17 输出 OK；check-results.py 61 1 三项 PASS；check-xplat-static OK；check-commit-scope OK。变异自检 3/3 变红（文案逐字/is_symlink/分支清理）后恢复复绿。commit 00b56f0 —— 执行(malp-dorname-skills-exec-1)
+审查结论(通过): 独立复验属实——commit 00b56f0 仅含 scripts/test_xplat.py、未 push；验收①～⑤在隔离工作区重跑全部通过（三段回归退出 0；run-xplat 1 UT-S04-17 输出 OK；check-results 61 1 三项 PASS；静态核对 OK；提交范围 OK）；架构师变异测试 8 个削弱 6 个变红（create 文案、少建 answers 链接、enter 无条件重建、remove 不删分支、链接断链、隔离区换位置），仍绿的 2 个（check_links 恒真、remove 改用 --force）属正常路径回归的固有边界，对应分支没有规格用例，记入交付汇报的未覆盖清单；附注：夹具的 write_text 只显式指定了编码、未显式处理换行（Windows 上会写出 CRLF，本用例不受影响），已并入 #19 的任务书修正并给静态核对补检 —— 监督(malp-dorname-skills-arch)
