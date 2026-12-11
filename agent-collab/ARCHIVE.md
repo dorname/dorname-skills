@@ -261,3 +261,18 @@ ACK(done): (A) 按订正规格（be23175，动笔前重读）补 UT-S02-07/17/20
 CLAIM(执行(malp-dorname-skills-exec-1)): 1796996036
 ACK(done): 回归骨架 scripts/test_xplat.py 落地 UT-S04-17（夹具区/用例区/CASES 三段 + run/read_bytes/snapshot/child_env 通用辅助 + git 假项目夹具；不改协议脚本，夹具缺陷两处已修：假项目补五件套实体与 .gitignore 四行）。验收①~⑤全过：三段回归退出码 0；run-xplat.sh 1 UT-S04-17 输出 OK；check-results.py 61 1 三项 PASS；check-xplat-static OK；check-commit-scope OK。变异自检 3/3 变红（文案逐字/is_symlink/分支清理）后恢复复绿。commit 00b56f0 —— 执行(malp-dorname-skills-exec-1)
 审查结论(通过): 独立复验属实——commit 00b56f0 仅含 scripts/test_xplat.py、未 push；验收①～⑤在隔离工作区重跑全部通过（三段回归退出 0；run-xplat 1 UT-S04-17 输出 OK；check-results 61 1 三项 PASS；静态核对 OK；提交范围 OK）；架构师变异测试 8 个削弱 6 个变红（create 文案、少建 answers 链接、enter 无条件重建、remove 不删分支、链接断链、隔离区换位置），仍绿的 2 个（check_links 恒真、remove 改用 --force）属正常路径回归的固有边界，对应分支没有规格用例，记入交付汇报的未覆盖清单；附注：夹具的 write_text 只显式指定了编码、未显式处理换行（Windows 上会写出 CRLF，本用例不受影响），已并入 #19 的任务书修正并给静态核对补检 —— 监督(malp-dorname-skills-arch)
+
+### 18. 既有 Python 脚本的入口统一为 UTF-8：lint_skills.py、共享 runner 与两套既有回归
+- 派单: 监督(malp-dorname-skills-arch) 2026-12-11
+- 预算档: S
+- 优先级: P1
+- 里程碑: M5
+- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内
+- 分支: peer/18-py-utf8-entry
+- 改动文件: scripts/lint_skills.py、scripts/openlogos_reporter.py、scripts/test_team_launch.py、scripts/test_sync_injection.py（都只做 UTF-8 处理）
+- 任务书: 契约引用型，依据详细设计第 4 节。(A) 四个脚本在入口把标准输出与标准错误重新配置为 UTF-8。被当作模块导入的 openlogos_reporter.py 注意两点：不改变 run_cases 的签名与行为；标准流被重定向成没有 reconfigure 方法的对象时（UT-S03-23、UT-S03-24 用 redirect_stdout(io.StringIO()) 调 run_cases）安静跳过，不能抛异常。(B) 读取子进程的文本输出时显式按 UTF-8 解码，不再用 text=True 交给系统区域设置（test_team_launch.py 已是显式写法，核对后保持；写法与它一致即可）。除这两点不改任何既有行为：用例、断言、夹具、输出文案、退出码、结果文件格式都保持原样。两套回归在 GBK 环境下能否全部通过，还取决于被测协议脚本是否已以 UTF-8 启动（归 #20、#21），不在本条目范围；既有回归的换行处理等别的问题发现后只写进 result.md 的「遗留与建议」，不要顺手改。
+- 验收: 在隔离工作区根目录执行并全部满足：① nice -n 19 bash /home/kyle/dorname-skills/agent-collab/briefs/probe-utf8-entry.sh 退出码 0（U1～U5 全为 PASS）；② 三段回归命令退出码 0；③ bash /home/kyle/dorname-skills/agent-collab/briefs/check-commit-scope.sh scripts/lint_skills.py scripts/openlogos_reporter.py scripts/test_team_launch.py scripts/test_sync_injection.py 输出 OK
+
+CLAIM(执行(malp-dorname-skills-exec-2)): 1796996037
+ACK(done): 四脚本（lint_skills.py、openlogos_reporter.py、test_team_launch.py、test_sync_injection.py）入口标准流重配置为 UTF-8（StringIO 等无 reconfigure 对象安静跳过，reporter 补 import sys）；run_sync 子进程输出改显式 UTF-8 解码（run_team 既有写法核对后保持），用例/断言/文案/退出码/结果文件格式零改动。commit 0ff6edc（仅四个约定文件，未 push）。验收①探针 U1～U5 全 PASS 退出 0；②三段回归 60 条全绿退出 0；③scope 核对 OK。变异自检 5+1 组：删 lint_skills→U1 红、删 reporter 入口→U2 红、重配置挪入 run_cases 无跳过→U3 红、run_sync 回退→U4 红、全删入口→U5 红（单删回归自身入口时 U5 由 reporter 兜底仍绿，双保险符合设计），恢复后终态全绿 —— 执行(malp-dorname-skills-exec-2)
+审查结论(通过): 独立复验属实——commit 0ff6edc 只含约定的四个脚本、未 push，已合并回 main（af4387e），合并后主树冒烟三段回归 60 条与 S04 回归 1 条全绿；验收①～③在隔离工作区重跑全部通过（探针六场景全 PASS、三段回归退出 0、提交范围 OK）；架构师变异测试 6 个削弱 5 个变红（lint_skills 整段删除、只重配置 stderr、reporter 重配置成 gbk、reporter 去掉安静跳过、run_sync 回退成 text=True），回归自身重配置删除后仍绿属 reporter 兜底，符合设计；复验中发现原探针 U3 覆盖不到「导入时标准流已被重定向」的路径，已给探针补第六场景，补强后当前实现仍全过 —— 监督(malp-dorname-skills-arch)
