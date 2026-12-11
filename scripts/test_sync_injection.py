@@ -37,7 +37,7 @@ SCENARIO = "S03"
 BEGIN = "<!-- MALP malp/v1 -->"
 END = "<!-- /MALP malp/v1 -->"
 PROTOCOL_HEAD = "<!-- protocol: malp/v1 -->"
-PROTO_SCRIPTS = ["lint.py", "team.sh", "watch.sh", "ask.sh", "worktree.sh", "permissions.sh", "sync.sh"]
+PROTO_SCRIPTS = ["lint.py", "team.sh", "watch.sh", "ask.sh", "worktree.sh", "permissions.sh", "sync.sh", "malp", "init.sh"]
 NAMES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
 
 

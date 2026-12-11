@@ -1066,6 +1066,17 @@ def case_UT_S04_23(tmp):
 # 1.6 统一入口与铺设脚本
 
 MALP_ENTRY = SKILL_SCRIPTS / "malp"   # 统一入口（定位不依赖当前目录，经源仓库路径调用）
+INIT_SH = SKILL_SCRIPTS / "init.sh"   # 铺设脚本（新文件，#29）
+PROTO9 = ("lint.py", "team.sh", "watch.sh", "ask.sh", "worktree.sh", "permissions.sh",
+          "sync.sh", "malp", "init.sh")   # 协议脚本清单（9 个，install.sh 除外）
+LEAN_PATH = "/usr/bin:/bin"   # 用例子进程 PATH：无 herdr，信道探测必落手动模式
+ENTRY_BLOCK_LINES = ["### 1. 示例条目",
+                     "- 派单: 监督(malp-dorname-skills-arch) 2026-12-11",
+                     "- 预算档: S",
+                     "- 优先级: P0",
+                     "- 依据: 提案 add-cross-platform-npm 已授权，本条目在其范围内",
+                     "- 任务书: 契约引用型，做一件可验收的事。",
+                     "- 验收: 命令退出码 0。"]
 
 
 def case_UT_S04_24(tmp):
@@ -1114,7 +1125,208 @@ def case_UT_S04_25(tmp):
     assert "用法：malp" in out, out
 
 
+def case_UT_S04_26(tmp):
+    """init.sh 铺设新项目：空项目（已有 CLAUDE.md）——模板目录文件齐备；四件套在
+    agent-collab/ 根；问询目录存在；9 个脚本可执行；AGENTS.md 与 CLAUDE.md 都含
+    标记块；.gitignore 含四行反向规则且各只出现一次；铺出的文件不含回车；输出含
+    上岗词、风险警告、permissions.sh 的命令，且 .claude/settings.json 未被创建。"""
+    base = Path(tmp) / "fresh"
+    proj = base / "proj"
+    proj.mkdir(parents=True)
+    write_lf(proj / "CLAUDE.md", "# 项目\n")
+    env = child_env(base, extra={"PATH": LEAN_PATH})
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    src_templates = SKILL_SCRIPTS.parent / "templates"
+    for f in sorted(src_templates.iterdir()):
+        if f.is_file():
+            assert (proj / "agent-collab" / "templates" / f.name).is_file(), f"模板缺 {f.name}"
+    for f in ("TASKS.md", "ARCHIVE.md", "OWNERS.md", "NOTIFY.md"):
+        assert (proj / "agent-collab" / f).is_file(), f
+        assert (proj / "agent-collab" / f).read_bytes() == (src_templates / f).read_bytes(), \
+            f"四件套 {f} 应与模板逐字一致"
+    assert (proj / "agent-collab" / "questions").is_dir()
+    assert (proj / "agent-collab" / "answers").is_dir()
+    for s in PROTO9:
+        sp = proj / "agent-collab" / "scripts" / s
+        assert sp.is_file() and sp.stat().st_mode & 0o111, f"{s} 应存在且可执行"
+    for f in ("AGENTS.md", "CLAUDE.md"):
+        text = (proj / f).read_text(encoding="utf-8")
+        assert "<!-- MALP malp/v1 -->" in text and "<!-- /MALP malp/v1 -->" in text, f"{f} 缺标记块"
+    gi = (proj / ".gitignore").read_text(encoding="utf-8")
+    for line in ("agent-collab/*", "!agent-collab/ARCHIVE.md", "!agent-collab/scripts/",
+                 "!agent-collab/templates/"):
+        assert gi.count(line) == 1, f"{line} 应恰好出现一次"
+    for f in proj.rglob("*"):
+        if f.is_file():
+            assert b"\r" not in f.read_bytes(), f"{f} 不应含回车"
+    assert "执行 agent 上岗词" in out, out
+    assert "风险警告" in out and "丢失未归档条目" in out, out
+    assert "permissions.sh" in out, out
+    assert not (proj / ".claude" / "settings.json").exists(), "未带 --permissions 不应写 settings.json"
+
+
+def case_UT_S04_27(tmp):
+    """init.sh 幂等与 dry-run：已铺设项目再运行一次——项目内文件字节不变、退出 0；
+    对空项目 --dry-run——不创建任何文件。"""
+    base = Path(tmp) / "again"
+    proj = base / "proj"
+    proj.mkdir(parents=True)
+    write_lf(proj / "AGENTS.md", "# 项目\n")
+    env = child_env(base, extra={"PATH": LEAN_PATH})
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    before = {str(p.relative_to(proj)): p.read_bytes()
+              for p in sorted(proj.rglob("*")) if p.is_file()}
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    after = {str(p.relative_to(proj)): p.read_bytes()
+             for p in sorted(proj.rglob("*")) if p.is_file()}
+    assert before == after, "再运行一次项目内文件字节应不变"
+    base2 = Path(tmp) / "dry"
+    proj2 = base2 / "proj"
+    proj2.mkdir(parents=True)
+    rc, out = run(["bash", str(INIT_SH), str(proj2), "--dry-run"], cwd=base2, env=env)
+    assert rc == 0, out
+    assert "dry-run" in out, out
+    assert list(proj2.iterdir()) == [], f"dry-run 不应创建文件：{list(proj2.iterdir())}"
+
+
+def case_UT_S04_28(tmp):
+    """init.sh 对 OpenLogos 项目：.gitignore 与 logos/logos.config.json 字节不变；
+    输出含四行规则、须写在托管区块之外的说明、「未完成，需 operator 处理」；
+    主控协议声明追加在标记块之外。"""
+    base = Path(tmp) / "olog"
+    proj = base / "proj"
+    (proj / "logos").mkdir(parents=True)
+    write_lf(proj / "logos" / "logos.config.json", '{"locale": "zh"}\n')
+    write_lf(proj / ".gitignore",
+             "# 其他内容\n# >>> OpenLogos managed\n# <<< OpenLogos managed\n")
+    env = child_env(base, extra={"PATH": LEAN_PATH})
+    gi_before = (proj / ".gitignore").read_bytes()
+    cfg_before = (proj / "logos" / "logos.config.json").read_bytes()
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    assert (proj / ".gitignore").read_bytes() == gi_before, ".gitignore 字节应不变"
+    assert (proj / "logos" / "logos.config.json").read_bytes() == cfg_before, \
+        "logos.config.json 字节应不变"
+    for kw in ("agent-collab/*", "!agent-collab/ARCHIVE.md", "!agent-collab/scripts/",
+               "!agent-collab/templates/", "托管区块之外", "未完成，需 operator 处理"):
+        assert kw in out, f"输出缺 {kw}"
+    ag = (proj / "AGENTS.md").read_text(encoding="utf-8")
+    i_end = ag.find("<!-- /MALP malp/v1 -->")
+    assert i_end >= 0, "AGENTS.md 应含注入段结束标记"
+    decl = ag.find("## 主控协议声明（MALP × OpenLogos）")
+    assert decl > i_end, "主控协议声明应追加在标记块之外"
+    assert "主控协议：OpenLogos" in ag and "人类确认点由 operator 执行" in ag, ag
+
+
+def case_UT_S04_29(tmp):
+    """init.sh 对已铺设项目：版本头正确的项目账本字节不变且完成同步；协议头被改的
+    项目非 0 退出、列出冲突文件、账本字节不变。"""
+    env = child_env(Path(tmp), extra={"PATH": LEAN_PATH})
+    # 第一份：正确版本头
+    base = Path(tmp) / "ok"
+    proj = base / "proj"
+    proj.mkdir(parents=True)
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_lf(tasks, tasks.read_text(encoding="utf-8") + "\n".join([""] + ENTRY_BLOCK_LINES) + "\n")
+    before = tasks.read_bytes()
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+    assert rc == 0, out
+    assert tasks.read_bytes() == before, "版本头正确时账本字节应不变"
+    assert "已铺设项目" in out, out
+    # 第二份：协议头被改
+    base2 = Path(tmp) / "bad"
+    proj2 = base2 / "proj"
+    proj2.mkdir(parents=True)
+    rc, out = run(["bash", str(INIT_SH), str(proj2)], cwd=base2, env=env)
+    assert rc == 0, out
+    tasks2 = proj2 / "agent-collab" / "TASKS.md"
+    text = tasks2.read_text(encoding="utf-8")
+    write_lf(tasks2, text.replace("<!-- protocol: malp/v1 -->", "<!-- protocol: hacked/v9 -->", 1))
+    before2 = tasks2.read_bytes()
+    rc, out = run(["bash", str(INIT_SH), str(proj2)], cwd=base2, env=env)
+    assert rc != 0, out
+    assert "冲突" in out and "TASKS.md" in out, out
+    assert tasks2.read_bytes() == before2, "版本头冲突时账本字节应不变"
+
+
+def case_UT_S04_30(tmp):
+    """init.sh 带 --permissions：白名单写入的结果与直接运行 permissions.sh 一致。"""
+    env = child_env(Path(tmp), extra={"PATH": LEAN_PATH})
+    targets = {}
+    for label in ("via-init", "direct"):
+        base = Path(tmp) / label
+        proj = base / "proj"
+        proj.mkdir(parents=True)
+        rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
+        assert rc == 0, out
+        if label == "via-init":
+            rc, out = run(["bash", str(INIT_SH), str(proj), "--permissions"], cwd=base, env=env)
+            assert rc == 0, out
+        else:
+            rc, out = run(["bash", str(SKILL_SCRIPTS / "permissions.sh"), "--project", str(proj)],
+                          cwd=base, env=env)
+            assert rc == 0, out
+        targets[label] = {
+            f: (proj / f).read_bytes()
+            for f in (".claude/settings.json", ".codex/config.toml")
+            if (proj / f).exists()
+        }
+    assert targets["via-init"] == targets["direct"], \
+        f"两侧写入结果应一致\n--- via-init ---\n{targets['via-init']}\n--- direct ---\n{targets['direct']}"
+    assert ".claude/settings.json" in targets["via-init"], "settings.json 应被写入"
+
+
+def case_ST_S04_01(tmp):
+    """统一入口跑通全流程：空 git 项目 init 铺设 → 贴可认领条目 → malp claim →
+    malp ack → 落审查结论 → malp archive——铺设完整；认领与回执落在条目块内；
+    归档条目出现在 ARCHIVE.md、账本移除；账本与归档不含回车；产生 malp-archive: 1
+    提交。"""
+    base = Path(tmp) / "e2e"
+    proj = base / "proj"
+    proj.mkdir(parents=True)
+    (Path(tmp) / "gitconfig-empty").write_bytes(b"")
+    env = child_env(base, extra={"PATH": LEAN_PATH,
+                                 "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig-empty")})
+    for args in (["init"], ["config", "user.name", "MALP Test"],
+                 ["config", "user.email", "malp-test@example.invalid"],
+                 ["config", "commit.gpgsign", "false"]):
+        code, out = run(["git"] + args, cwd=proj, env=env)
+        assert code == 0, out
+    rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=proj, env=env)
+    assert rc == 0, out
+    for s in PROTO9:
+        sp = proj / "agent-collab" / "scripts" / s
+        assert sp.is_file() and sp.stat().st_mode & 0o111, f"铺设应完整：{s}"
+    tasks = proj / "agent-collab" / "TASKS.md"
+    write_lf(tasks, tasks.read_text(encoding="utf-8") + "\n".join([""] + ENTRY_BLOCK_LINES) + "\n")
+    rc, out = run(["bash", "agent-collab/scripts/malp", "claim", "1", "--as", "x"],
+                  cwd=proj, env=env)
+    assert rc == 0, out
+    rc, out = run(["bash", "agent-collab/scripts/malp", "ack", "1", "ACK(done): 证据", "--as", "x"],
+                  cwd=proj, env=env)
+    assert rc == 0, out
+    tasks_text = tasks.read_text(encoding="utf-8")
+    block = tasks_text[tasks_text.find("### 1. "):]
+    assert "CLAIM(执行(x))" in block and "ACK(done)" in block, "认领与回执应落在条目块内"
+    paste_line(tasks, 1, "审查结论(通过): 复验通过 —— 监督(malp-dorname-skills-arch)")
+    rc, out = run(["bash", "agent-collab/scripts/malp", "archive", "1"], cwd=proj, env=env)
+    assert rc == 0, out
+    archived = (proj / "agent-collab" / "ARCHIVE.md").read_text(encoding="utf-8")
+    assert "### 1. " in archived, "归档条目应出现在 ARCHIVE.md"
+    assert "### 1. " not in tasks.read_text(encoding="utf-8"), "账本里该条目应被移除"
+    assert b"\r" not in tasks.read_bytes() and b"\r" not in (proj / "agent-collab" / "ARCHIVE.md").read_bytes(), \
+        "账本与归档不应含回车"
+    code, out = run(["git", "log", "--format=%s", "-1"], cwd=proj, env=env)
+    assert code == 0 and "malp-archive: 1" in out, out
+
+
 # 1.7 注入段升级 / 1.8 npm 命令行与打包（用例由 #30、#33～#39 落地）
+# 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
 
@@ -1166,8 +1378,14 @@ CASES = [
     ("UT-S04-23", case_UT_S04_23),
     ("UT-S04-24", case_UT_S04_24),
     ("UT-S04-25", case_UT_S04_25),
+    ("UT-S04-26", case_UT_S04_26),
+    ("UT-S04-27", case_UT_S04_27),
+    ("UT-S04-28", case_UT_S04_28),
+    ("UT-S04-29", case_UT_S04_29),
+    ("UT-S04-30", case_UT_S04_30),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
+    ("ST-S04-01", case_ST_S04_01),
 ]
 
 

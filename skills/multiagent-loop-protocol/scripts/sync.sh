@@ -52,7 +52,7 @@ SRC="$(cd "$(dirname "$0")/.." && pwd)"   # 本 skill 根（templates/ scripts/ 
 PROTOCOL_HEAD="<!-- protocol: malp/v1 -->"
 BEGIN="<!-- MALP malp/v1 -->"
 END="<!-- /MALP malp/v1 -->"
-PROTO_SCRIPTS=(lint.py team.sh watch.sh ask.sh worktree.sh permissions.sh sync.sh)
+PROTO_SCRIPTS=(lint.py team.sh watch.sh ask.sh worktree.sh permissions.sh sync.sh malp init.sh)
 
 PROJECT=""; DRY=0; NEED_MANUAL=0
 usage() {
