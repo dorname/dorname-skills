@@ -172,6 +172,11 @@ if [ "$OPENLOGOS" = 1 ]; then
 else
   GI="$DIR/.gitignore"
   if [ ! -f "$GI" ] || ! grep -qF '!agent-collab/ARCHIVE.md' "$GI"; then
+    # 追加前保证既有内容以换行结尾：末行无换行时先补一个（原有内容逐字节保留）——
+    # 否则末条规则会与 agent-collab/* 拼成一行，用户规则与本协议规则双双失效
+    if [ -f "$GI" ] && [ -s "$GI" ] && [ "$(tail -c 1 "$GI" | wc -l)" -eq 0 ]; then
+      printf '\n' >> "$GI"
+    fi
     printf 'agent-collab/*\n!agent-collab/ARCHIVE.md\n!agent-collab/scripts/\n!agent-collab/templates/\n' >> "$GI" \
       || { echo "[init] 写 .gitignore 失败：$GI" >&2; exit 1; }
     echo "[init] .gitignore 已追加反向规则（四行）"
@@ -197,7 +202,7 @@ if [ "$OPENLOGOS" = 1 ]; then
   fi
 fi
 
-# ④+⑤ 信道探测 + 上岗指引：首行唤醒信道，其后上岗词、直洙示例（onboarding 第 2～5 节）与风险警告
+# ④+⑤ 信道探测 + 上岗指引：首行唤醒信道，其后上岗词、直派示例（onboarding 第 2～5 节）与风险警告
 CHANNEL="手动模式（operator 逐 agent 复制命令自启，NOTIFY.md 指针）"
 if command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
   CHANNEL="herdr prompt 注入"

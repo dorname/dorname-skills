@@ -202,7 +202,7 @@ def make_stub_python(tmp, name="py-stub"):
 
 LEAN_TOOLS = ("bash", "sh", "cat", "cp", "mkdir", "chmod", "rm", "mv", "rmdir",
               "dirname", "basename", "head", "tail", "grep", "sed", "awk", "find",
-              "wc", "env", "sort", "date", "sleep", "ln", "readlink")
+              "wc", "env", "sort", "date", "sleep", "ln", "readlink", "git")
 
 
 def make_lean_path(tmp, name="lean"):
@@ -1069,7 +1069,13 @@ MALP_ENTRY = SKILL_SCRIPTS / "malp"   # 统一入口（定位不依赖当前目�
 INIT_SH = SKILL_SCRIPTS / "init.sh"   # 铺设脚本（新文件，#29）
 PROTO9 = ("lint.py", "team.sh", "watch.sh", "ask.sh", "worktree.sh", "permissions.sh",
           "sync.sh", "malp", "init.sh")   # 协议脚本清单（9 个，install.sh 除外）
-LEAN_PATH = "/usr/bin:/bin"   # 用例子进程 PATH：无 herdr，信道探测必落手动模式
+def lean_env(base):
+    """铺设类用例的子进程环境：精简 PATH（make_lean_path 包装脚本，含 git；无 herdr
+    ——信道探测必落手动模式）+ MALP_PYTHON 钉死运行本用例的解释器（init.sh 调用的
+    sync.sh / permissions.sh 经 malp_find_python 找到 Python）。路径全部运行时构造，
+    不写死任何系统目录路径（GOAL 约束 6：跨平台可运行）。"""
+    return child_env(base, extra={"PATH": str(make_lean_path(base)),
+                                  "MALP_PYTHON": sys.executable})
 ENTRY_BLOCK_LINES = ["### 1. 示例条目",
                      "- 派单: 监督(malp-dorname-skills-arch) 2026-12-11",
                      "- 预算档: S",
@@ -1134,7 +1140,7 @@ def case_UT_S04_26(tmp):
     proj = base / "proj"
     proj.mkdir(parents=True)
     write_lf(proj / "CLAUDE.md", "# 项目\n")
-    env = child_env(base, extra={"PATH": LEAN_PATH})
+    env = lean_env(base)
     rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
     assert rc == 0, out
     src_templates = SKILL_SCRIPTS.parent / "templates"
@@ -1173,7 +1179,7 @@ def case_UT_S04_27(tmp):
     proj = base / "proj"
     proj.mkdir(parents=True)
     write_lf(proj / "AGENTS.md", "# 项目\n")
-    env = child_env(base, extra={"PATH": LEAN_PATH})
+    env = lean_env(base)
     rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
     assert rc == 0, out
     before = {str(p.relative_to(proj)): p.read_bytes()
@@ -1202,7 +1208,7 @@ def case_UT_S04_28(tmp):
     write_lf(proj / "logos" / "logos.config.json", '{"locale": "zh"}\n')
     write_lf(proj / ".gitignore",
              "# 其他内容\n# >>> OpenLogos managed\n# <<< OpenLogos managed\n")
-    env = child_env(base, extra={"PATH": LEAN_PATH})
+    env = lean_env(base)
     gi_before = (proj / ".gitignore").read_bytes()
     cfg_before = (proj / "logos" / "logos.config.json").read_bytes()
     rc, out = run(["bash", str(INIT_SH), str(proj)], cwd=base, env=env)
@@ -1224,7 +1230,7 @@ def case_UT_S04_28(tmp):
 def case_UT_S04_29(tmp):
     """init.sh 对已铺设项目：版本头正确的项目账本字节不变且完成同步；协议头被改的
     项目非 0 退出、列出冲突文件、账本字节不变。"""
-    env = child_env(Path(tmp), extra={"PATH": LEAN_PATH})
+    env = lean_env(Path(tmp))
     # 第一份：正确版本头
     base = Path(tmp) / "ok"
     proj = base / "proj"
@@ -1256,7 +1262,7 @@ def case_UT_S04_29(tmp):
 
 def case_UT_S04_30(tmp):
     """init.sh 带 --permissions：白名单写入的结果与直接运行 permissions.sh 一致。"""
-    env = child_env(Path(tmp), extra={"PATH": LEAN_PATH})
+    env = lean_env(Path(tmp))
     targets = {}
     for label in ("via-init", "direct"):
         base = Path(tmp) / label
@@ -1290,8 +1296,9 @@ def case_ST_S04_01(tmp):
     proj = base / "proj"
     proj.mkdir(parents=True)
     (Path(tmp) / "gitconfig-empty").write_bytes(b"")
-    env = child_env(base, extra={"PATH": LEAN_PATH,
-                                 "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig-empty")})
+    env = child_env(base, extra={"PATH": str(make_lean_path(base)),
+                             "MALP_PYTHON": sys.executable,
+                             "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig-empty")})
     for args in (["init"], ["config", "user.name", "MALP Test"],
                  ["config", "user.email", "malp-test@example.invalid"],
                  ["config", "commit.gpgsign", "false"]):
