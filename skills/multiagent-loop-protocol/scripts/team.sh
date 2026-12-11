@@ -27,6 +27,31 @@ done
 COLLAB="$DIR/agent-collab"
 SKILL_TPL="${MALP_TEMPLATES:-}"   # 模板目录回退通道：环境变量 > 源仓库向上探测
 
+malp_find_python() {  # 发现可执行的 Python 3：MALP_PYTHON（非空时只试它）→ python3 → python → py -3
+  # 以真实执行为准：候选连同前缀参数执行 -c "import sys"，标准输入接空，退出码为 0 才算可用（商店占位桩非 0，自然跳过）。
+  # 结果：MALP_PY=可执行文件，MALP_PY_ARGS=可选前缀参数；全部不可用则报错并以 2 退出——调用点须在任何副作用之前。
+  # 本函数体在 team.sh / sync.sh / permissions.sh / malp 四处逐字一致，改动须经架构师统一下发。
+  local spec exe prefix tried
+  local -a specs
+  MALP_PY=""; MALP_PY_ARGS=""
+  if [ -n "${MALP_PYTHON:-}" ]; then
+    specs=("${MALP_PYTHON}|"); tried="$MALP_PYTHON"
+  else
+    specs=("python3|" "python|" "py|-3"); tried="python3、python、py -3"
+  fi
+  for spec in "${specs[@]}"; do
+    exe="${spec%%|*}"; prefix="${spec#*|}"
+    if "$exe" ${prefix:+"$prefix"} -c "import sys" </dev/null >/dev/null 2>&1; then
+      MALP_PY="$exe"; MALP_PY_ARGS="$prefix"; return 0
+    fi
+  done
+  echo "未找到可执行的 Python 3（已尝试 ${tried}）——请安装 Python 3.8 及以上，或用 MALP_PYTHON 指定" >&2
+  exit 2
+}
+malp_python() {  # 以 UTF-8 运行内嵌 Python：环境变量与 -X utf8 同时设置，标准流恒为 UTF-8（不受 PYTHONIOENCODING=gbk 影响）；参数原样透传
+  PYTHONIOENCODING=utf-8 "$MALP_PY" ${MALP_PY_ARGS:+"$MALP_PY_ARGS"} -X utf8 "$@"
+}
+
 find_templates() {
   if [ -d "$COLLAB/templates" ] && [ -f "$COLLAB/templates/onboarding.md" ]; then echo "$COLLAB/templates"; return; fi
   if [ -n "$SKILL_TPL" ] && [ -d "$SKILL_TPL" ]; then echo "$SKILL_TPL"; return; fi
@@ -66,7 +91,7 @@ valid_model() {
 # 项目段净化前半（add-team-model-attach-restart）：转小写 → 非 [a-z0-9_-] 替换为 - →
 # 合并连续 - → 去首尾 -；本条目仅用于 --name-prefix 净化后判空校验（按字符替换，python3 处理 UTF-8）
 sanitize_seg() {
-  printf '%s' "$1" | python3 -c 'import re,sys
+  printf '%s' "$1" | malp_python -c 'import re,sys
 s = sys.stdin.read().lower()
 s = re.sub(r"[^a-z0-9_-]", "-", s)
 s = re.sub(r"-+", "-", s).strip("-")
@@ -99,7 +124,7 @@ preflight_check() {  # $1=SEG（项目段）  $2=EXEC_N
     targets="$targets malp-$1-exec-$i"
     i=$((i + 1))
   done
-  LIST_JSON="$list_json" TARGETS="$targets" STATE_FILE="$COLLAB/.team-state.json" python3 -c '
+  LIST_JSON="$list_json" TARGETS="$targets" STATE_FILE="$COLLAB/.team-state.json" malp_python -c '
 import json, os, sys
 
 def die(msg):
@@ -144,12 +169,20 @@ if state is not None:   # 规则 3：状态文件存在且记录的 agent 均已
 ' || return 1
 }
 usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍能正确 exit 2
-  echo >&2 "用法：team.sh start --goal \"<目标>\" [--exec N] [--cli claude|codex|gemini]"
+  echo >&2 "用法：team.sh start [--goal \"<目标>\"] [--exec N] [--cli claude|codex|gemini]"
   echo >&2 "                    [--arch-cli <cli>] [--exec-cli <cli[,cli...]>]"
   echo >&2 "                    [--channel auto|herdr|manual] [--layout tab|split] [--cmd-template <模板>] | stop"
+  echo >&2 "  --goal         目标文本，可省略：省略且已有 agent-collab/GOAL.md 则复用不改写；"
+  echo >&2 "                 省略且 GOAL.md 不存在时用法错误退出"
   echo >&2 "  --cli          全体 agent 的 CLI 缺省（claude，可 codex/gemini）"
   echo >&2 "  --arch-cli     架构师 CLI（缺省继承 --cli）"
   echo >&2 "  --exec-cli     执行 agent CLI（缺省继承 --cli）；逗号列表按编号轮流（claude,codex…循环）"
+  echo >&2 "  --model        全体 agent 的模型缺省（写法以各 CLI 为准，不校验有效性）"
+  echo >&2 "  --arch-model   架构师模型（缺省继承 --model）"
+  echo >&2 "  --exec-model   执行 agent 模型（缺省继承 --model）；逗号列表按编号轮流（glm,minimax…循环）"
+  echo >&2 "  --workspace    new（缺省，新建 malp-<项目名> 专用工作区）| current（附着调用方所在窗口）"
+  echo >&2 "  --pane         附着锚点 pane id（--workspace current 时使用：显式指定优先，其次 HERDR_PANE_ID）"
+  echo >&2 "  --name-prefix  项目级命名前缀（覆盖从目录名派生的项目段，多项目并行不撞名）"
   echo >&2 "  --channel      拉起信道：auto（缺省，两跳降级链 herdr→手动清单）|"
   echo >&2 "                 herdr|manual（显式指定——该信道不可用即报错，不静默降级）"
   echo >&2 "  --layout       tab（缺省，每 agent 独立标签页）| split（root 窗口纵向分屏同屏共视，仅 herdr）"
@@ -158,7 +191,7 @@ usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍�
 }
 
 # —— herdr：专用 workspace 隔离 + agent start + prompt 注入。单步失败清理 workspace 后返回 1 由调用方降级。
-json_get() { python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2" <<<"$1"; }
+json_get() { malp_python -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2" <<<"$1"; }
 
 # 运行态状态文件（add-team-model-attach-restart，提案第 4 节）：start 在 owned 模式创建工作区后
 # 立即写入初始状态，此后每创建一个 tab / pane、每注册一个 agent 都即时更新——保证任一时刻失败
@@ -168,7 +201,7 @@ json_get() { python3 -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.a
 STATE_FILE="$COLLAB/.team-state.json"
 
 state_init() {  # $1=mode（owned|attached）  $2=workspace_id（attached split 布局为空串）  $3=anchor_pane（owned 空串）→ 初始状态
-  STATE_FILE="$STATE_FILE" MODE="$1" WS_ID="$2" ANCHOR_PANE="$3" PROJECT="${DIR##*/}" python3 -c '
+  STATE_FILE="$STATE_FILE" MODE="$1" WS_ID="$2" ANCHOR_PANE="$3" PROJECT="${DIR##*/}" malp_python -c '
 import json, os
 from datetime import datetime, timezone
 d = {"malp": "malp/v1", "mode": os.environ["MODE"], "project": os.environ["PROJECT"],
@@ -178,7 +211,7 @@ d = {"malp": "malp/v1", "mode": os.environ["MODE"], "project": os.environ["PROJE
 p = os.environ["STATE_FILE"]
 tmp = p + ".tmp"
 try:
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:   # 显式不转换换行：新建文件恒 LF，不依赖平台默认
         json.dump(d, f, ensure_ascii=False)
     os.replace(tmp, p)   # 原子覆盖：任一时刻失败不损坏既有状态文件（条目 #15 H1）
 except Exception:
@@ -191,7 +224,7 @@ except Exception:
 }
 
 state_update() {  # $1=op: pane <id> | tab <tab_id> <root_pane> | agent <name> <role> <cli> <model> <pane>
-  STATE_FILE="$STATE_FILE" python3 -c '
+  STATE_FILE="$STATE_FILE" malp_python -c '
 import json, os, sys
 p = os.environ["STATE_FILE"]
 tmp = p + ".tmp"
@@ -212,7 +245,7 @@ elif a[0] == "agent":
     d["agents"].append({"name": a[1], "role": a[2], "cli": a[3],
                         "model": a[4] if a[4] != "" else None, "pane": a[5]})
 try:
-    with open(tmp, "w", encoding="utf-8") as f:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:   # 显式不转换换行：新建文件恒 LF，不依赖平台默认
         json.dump(d, f, ensure_ascii=False)
     os.replace(tmp, p)   # 原子覆盖：任一时刻失败不损坏既有状态文件（条目 #15 H1）
 except Exception:
@@ -225,7 +258,7 @@ except Exception:
 }
 
 _state_owned_ws() {  # → 输出状态文件记录的工作区 id（mode 为 owned 时），否则空
-  STATE_FILE="$STATE_FILE" python3 -c '
+  STATE_FILE="$STATE_FILE" malp_python -c '
 import json, os
 try:
     with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
@@ -241,22 +274,27 @@ except Exception:
 
 _rollback_attached() {  # attached 失败回滚（提案第 5 节）：逆序关记录的 tab；再逆序关不属于任何
                         # 已记录 tab 的 pane（split 布局全部记录 pane、tab 布局全部归属 tab 故零关）；
-                        # 绝不 workspace close、绝不关闭锚点（锚点不在记录内）；状态文件无法解析时
-                        # 输出提示并跳过资源清理，不因 Python 异常中断后续清理（条目 #15 H2）
-  STATE_FILE="$STATE_FILE" LAYOUT="$LAYOUT" python3 -c '
+                        # 绝不 workspace close、绝不关闭锚点（锚点不在记录内）；只有解析状态文件失败
+                        # 才报「状态文件无法解析」，资源关闭的其他异常另行说明——两条路径都不因异常
+                        # 中断后续清理（条目 #15 H2、#20 区分异常提示）
+  STATE_FILE="$STATE_FILE" LAYOUT="$LAYOUT" malp_python -c '
 import json, os, subprocess
 def close(*args):
     subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
         d = json.load(f)
-    for t in reversed(d.get("tabs") or []):
-        close("tab", "close", t)
-    if os.environ["LAYOUT"] != "tab":
-        for p in reversed(d.get("panes") or []):
-            close("pane", "close", p)
 except Exception:
     print("[team] 状态文件无法解析，跳过 attached 资源清理。", flush=True)
+else:
+    try:
+        for t in reversed(d.get("tabs") or []):
+            close("tab", "close", t)
+        if os.environ["LAYOUT"] != "tab":
+            for p in reversed(d.get("panes") or []):
+                close("pane", "close", p)
+    except Exception as e:
+        print("[team] attached 资源清理异常（%s：%s），跳过剩余资源。" % (type(e).__name__, e), flush=True)
 ' || return 1
 }
 
@@ -284,26 +322,30 @@ _stop_attached() {  # attached 的 stop（提案第 5 节）：tabs 非空视为
                     # 且不出现 pane close；tabs 空视为 split 布局——逆序 herdr pane close 且不出现
                     # tab close（记录的 pane 均为 pane split 创建，锚点不在记录内）；记录的 id 已
                     # 不存在（herdr 报错）→ 跳过提示、不中断；全程不 workspace close、不关锚点
-                    # 与任何不在状态文件内的资源；状态文件无法解析 → 输出提示、跳过资源关闭，
-                    # 不因 Python 异常中止（条目 #15 H2）
-  STATE_FILE="$STATE_FILE" python3 -c '
+                    # 与任何不在状态文件内的资源；只有解析状态文件失败才报「状态文件无法解析」，
+                    # 资源关闭的其他异常另行说明——两条路径都不因异常中止（条目 #15 H2、#20）
+  STATE_FILE="$STATE_FILE" malp_python -c '
 import json, os, subprocess
 try:
     with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
         d = json.load(f)
-    def close(*args):
-        r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if r.returncode != 0:
-            print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
-    tabs = d.get("tabs") or []
-    if tabs:
-        for t in reversed(tabs):
-            close("tab", "close", t)
-    else:
-        for p in reversed(d.get("panes") or []):
-            close("pane", "close", p)
 except Exception:
     print("[team] 状态文件无法解析，跳过 attached 资源关闭。", flush=True)
+else:
+    try:
+        def close(*args):
+            r = subprocess.run(["herdr"] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if r.returncode != 0:
+                print("[team] herdr 记录的 %s 已不存在，跳过。" % " ".join(args), flush=True)
+        tabs = d.get("tabs") or []
+        if tabs:
+            for t in reversed(tabs):
+                close("tab", "close", t)
+        else:
+            for p in reversed(d.get("panes") or []):
+                close("pane", "close", p)
+    except Exception as e:
+        print("[team] attached 资源关闭异常（%s：%s），跳过剩余资源。" % (type(e).__name__, e), flush=True)
 '
 }
 
@@ -319,7 +361,7 @@ wait_herdr_ready() {
   while [ "$i" -lt 72 ]; do                    # 72×5s ≈ 6 分钟上限；纯 bash 计数，不依赖 seq
     i=$((i + 1))
     out=$(herdr agent get "$name" 2>/dev/null) || { sleep 5; continue; }
-    ready=$(python3 -c 'import json,sys
+    ready=$(malp_python -c 'import json,sys
 d=json.load(sys.stdin)
 a=d.get("result",{}).get("agent",{})
 print("yes" if a.get("interactive_ready") and a.get("agent_status") == "idle" else "no")' <<<"$out" 2>/dev/null) || ready=no
@@ -553,15 +595,18 @@ case "${1:-}" in
         *) usage ;;
       esac
     done
+    malp_find_python   # 解释器发现（提案第 2 节）：参数解析后、任何校验与副作用之前；失败以 2 退出
     [ "$LAYOUT" = split ] && [ "$CHANNEL" = manual ] && { echo "[team] --layout split 仅 herdr 信道适用（manual 无窗口概念）" >&2; exit 2; }
     # —— 新参数校验（add-team-model-attach-restart）：全部先于写 GOAL.md、写状态文件
     #    与任何有副作用的 herdr 调用；校验失败一律走既有 usage（exit 2）。
     if [ -n "$MODEL" ]; then valid_model "$MODEL" || usage; fi            # 未传不校验；非空即须合法
     if [ -n "$ARCH_MODEL" ]; then valid_model "$ARCH_MODEL" || usage; fi
     if [ -n "$EXEC_MODEL" ]; then
-      # 逗号列表空项非法：bash read -ra 会丢弃末尾空项，空项以「相邻逗号 / 首尾逗号」判定
+      # 逗号列表空项非法：末尾空项会被 read -ra 丢弃（须在此判定），首项与中间空项保留在
+      # 数组中、由下方 for 循环的 valid_model 空值校验兜住——故首逗号分支（,*）与相邻逗号
+      # 分支（*,*,,*）不在此判定，仅保留末尾逗号分支（行为不变，条目 #20 去冗余）
       case "$EXEC_MODEL" in
-        *,*,,*|,*|*,) usage ;;
+        *,) usage ;;
       esac
       EXEC_MODELS=()
       IFS=',' read -r -a EXEC_MODELS <<< "$EXEC_MODEL"
@@ -661,6 +706,8 @@ case "${1:-}" in
     # 状态文件不存在 → 回退既有行为（按 label malp-<项目名> 查找并关闭）。
     # 两种情况都照旧执行 watch.sh stop 并清理状态文件。attached 模式 stop 由后续条目实现。
     if command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
+      malp_find_python   # 解释器发现（提案第 2 节）：herdr 可用分支内、状态文件判定之前——stop 的
+                         # owned/attached/回退三条路径都要经 malp_python 读状态文件或解析 herdr JSON
       if [ -f "$STATE_FILE" ]; then
         WS_ID="$(_state_owned_ws)"
         if [ -n "${WS_ID:-}" ]; then
@@ -674,7 +721,7 @@ case "${1:-}" in
         fi
         rm -f "$STATE_FILE"   # owned 与 attached 两种模式都照旧清理状态文件
       else
-        WS_ID=$(herdr workspace list 2>/dev/null | python3 -c '
+        WS_ID=$(herdr workspace list 2>/dev/null | malp_python -c '
 import json,sys
 try:
     d=json.load(sys.stdin)

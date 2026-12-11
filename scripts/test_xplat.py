@@ -98,6 +98,45 @@ def snapshot(root):
             for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()}
 
 
+# 假 herdr 桩（1.2 标准流编码用例用）：行为同 S02 的桩的成功路径，返回的 JSON 带
+# 非 ASCII 字段（如终端标题「架构师✓」）；每次调用的完整 argv 逐条记入 STUB_HERDR_LOG。
+# 桩的解释器由写入函数拼 sys.executable 的绝对路径 shebang，不写死 python3（Windows 上
+# 路径含空格与反斜杠的 shebang 形态无法在本机验证，如实标注）。
+STUB_HERDR_SOURCE = '''import json, os, sys
+
+sys.stdout.reconfigure(encoding="utf-8")   # 桩输出恒 UTF-8：模拟真实 herdr，不受调用方 PYTHONIOENCODING 影响
+argv = sys.argv[1:]
+with open(os.environ["STUB_HERDR_LOG"], "a", encoding="utf-8") as f:
+    f.write(json.dumps({"argv": ["herdr"] + argv}, ensure_ascii=False) + "\\n")
+sub = " ".join(argv[:2])
+if sub == "agent list":
+    print(json.dumps({"result": {"agents": []}}, ensure_ascii=False))
+elif sub == "workspace create":
+    print(json.dumps({"result": {"workspace": {"workspace_id": "wR", "label": "架构师✓工作区"},
+                                 "root_pane": {"pane_id": "wR:p1"}}}, ensure_ascii=False))
+elif sub == "pane split":
+    print(json.dumps({"result": {"pane": {"pane_id": "wR:p9"}}}, ensure_ascii=False))
+elif sub == "tab create":
+    print(json.dumps({"result": {"tab": {"tab_id": "wR:t9"}, "root_pane": {"pane_id": "wR:pX"}},
+                     "label": "执行✓"}, ensure_ascii=False))
+elif sub == "agent get":
+    print(json.dumps({"result": {"agent": {"interactive_ready": True, "agent_status": "idle",
+                                           "title": "架构师✓"}}}, ensure_ascii=False))
+sys.exit(0)
+'''
+
+
+def make_stub_herdr(tmp, name="herdr-bin"):
+    """假 herdr 桩目录：<tmp>/<name>/herdr 可执行；返回桩目录路径（用例把它放到
+    PATH 首位）。桩解释器用 sys.executable 的绝对路径 shebang，不写死 python3。"""
+    bindir = Path(tmp) / name
+    bindir.mkdir()
+    stub = bindir / "herdr"
+    stub.write_bytes(("#!" + sys.executable + "\n" + STUB_HERDR_SOURCE).encode("utf-8"))
+    stub.chmod(0o755)
+    return bindir
+
+
 def make_git_project(tmp, name="proj", scripts=("worktree.sh",)):
     """git 假项目：git init 并提交首个版本；仓库内自带 user.name/user.email 并
     关闭提交签名；「已铺设」= 含带协议头的 agent-collab/TASKS.md 与被测脚本副本
@@ -323,6 +362,32 @@ def case_UT_S04_07(tmp):
         assert rc_g == rc_p, f"GBK 环境退出码应与正常环境一致：{rc_g} != {rc_p}\n{text}"
 
 
+def case_UT_S04_09(tmp):
+    """GBK 环境下 team.sh 的子进程输出按 UTF-8 解码：herdr 桩返回的 JSON 带非 ASCII
+    字段（终端标题「架构师✓」、label「架构师✓工作区」），显式 herdr 信道启动 30 秒内
+    以 0 结束；输出为合法 UTF-8 且无编码崩溃栈；桩日志里有 agent start 与 agent prompt
+    调用。"""
+    base = Path(tmp)
+    proj = make_git_project(base, scripts=("team.sh",))
+    shutil.copyfile(SKILL_SCRIPTS.parent / "templates" / "onboarding.md",
+                    proj / "agent-collab" / "templates" / "onboarding.md")
+    bindir = make_stub_herdr(base)
+    (base / "herdr.log").write_bytes(b"")
+    env = child_env(base, extra={"PYTHONIOENCODING": "gbk",
+                                 "STUB_HERDR_LOG": str(base / "herdr.log"),
+                                 "PATH": str(bindir) + os.pathsep + os.environ.get("PATH", os.defpath)})
+    code, out, err = run_bytes(["bash", "agent-collab/scripts/team.sh", "start",
+                                "--goal", "G", "--channel", "herdr", "--exec", "1"],
+                               cwd=proj, env=env, timeout=30)
+    text = (out + err).decode("utf-8")   # 严格解码：非合法 UTF-8 即抛
+    assert code == 0, text
+    assert "Traceback" not in text, text
+    subs = [json.loads(l)["argv"][1:3]
+            for l in (base / "herdr.log").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert ["agent", "start"] in subs, subs
+    assert ["agent", "prompt"] in subs, subs
+
+
 # 1.3 换行
 
 def case_UT_S04_12(tmp):
@@ -498,19 +563,44 @@ def case_UT_S04_23(tmp):
     assert tasks.read_bytes() == before, "拿不到锁时账本字节应不变"
 
 
-# 1.6 统一入口与铺设脚本 / 1.7 注入段升级 / 1.8 npm 命令行与打包 / 1.9 小瑕疵
+# 1.6 统一入口与铺设脚本 / 1.7 注入段升级 / 1.8 npm 命令行与打包
 # （用例分别由 #28～#39 落地）
+
+# 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
+
+def case_UT_S04_45(tmp):
+    """用法说明补全：无参数输出的用法文本列出 --model、--arch-model、--exec-model、
+    --workspace、--pane、--name-prefix，并注明 --goal 可省略；锚点已给且显式指定
+    手动信道（--pane + --workspace current + --channel manual）以 2 退出且没有副作用
+    （假项目字节不变）。"""
+    base = Path(tmp)
+    proj = make_git_project(base, scripts=("team.sh",))
+    env = child_env(base)
+    code, out = run(["bash", "agent-collab/scripts/team.sh"], cwd=proj, env=env)
+    assert code == 2, out
+    for kw in ("--model", "--arch-model", "--exec-model", "--workspace", "--pane", "--name-prefix"):
+        assert kw in out, f"用法说明缺 {kw}：{out}"
+    goal_lines = [l for l in out.splitlines() if l.strip().startswith("--goal")]
+    assert any("可省略" in l for l in goal_lines), out
+    before = snapshot(proj)
+    code, out = run(["bash", "agent-collab/scripts/team.sh", "start", "--goal", "G",
+                     "--pane", "wR:p1", "--workspace", "current", "--channel", "manual", "--exec", "1"],
+                    cwd=proj, env=env)
+    assert code == 2, out
+    assert snapshot(proj) == before, "互斥退出不应产生任何副作用"
 
 # 二、场景测试（ST-S04-01 由 #29 落地；ST-S04-02、ST-S04-03 为 [manual]，不进本回归）
 
 CASES = [
     ("UT-S04-07", case_UT_S04_07),
+    ("UT-S04-09", case_UT_S04_09),
     ("UT-S04-12", case_UT_S04_12),
     ("UT-S04-13", case_UT_S04_13),
     ("UT-S04-17", case_UT_S04_17),
     ("UT-S04-21", case_UT_S04_21),
     ("UT-S04-22", case_UT_S04_22),
     ("UT-S04-23", case_UT_S04_23),
+    ("UT-S04-45", case_UT_S04_45),
 ]
 
 
