@@ -71,17 +71,29 @@ function gitFromPath() {
 
 function locateBash() {
   const candidates = [];
+  // 两个显式来源：所有平台都优先尝试（行为不变）
   if (process.env.MALP_BASH) candidates.push(process.env.MALP_BASH);
   if (process.env.CLAUDE_CODE_GIT_BASH_PATH) candidates.push(process.env.CLAUDE_CODE_GIT_BASH_PATH);
-  if (process.env.EXEPATH) candidates.push(path.join(process.env.EXEPATH, "bin", "bash.exe"));
-  const git = gitFromPath();
-  if (git) candidates.push(path.join(path.dirname(path.dirname(git)), "bin", "bash.exe"));
-  for (const dir of [
-    "C:\\Program Files\\Git\\bin",
-    "C:\\Program Files\\Git\\usr\\bin",
-    "C:\\Program Files (x86)\\Git\\bin",
-  ]) {
-    candidates.push(path.win32.join(dir, "bash.exe"));
+  if (process.platform === "win32") {
+    // Windows 导向的三个来源只在 Windows 上尝试——详细设计第 12 节的定位顺序面向 Windows
+    if (process.env.EXEPATH) candidates.push(path.join(process.env.EXEPATH, "bin", "bash.exe"));
+    const git = gitFromPath();
+    if (git) candidates.push(path.join(path.dirname(path.dirname(git)), "bin", "bash.exe"));
+    for (const dir of [
+      "C:\\Program Files\\Git\\bin",
+      "C:\\Program Files\\Git\\usr\\bin",
+      "C:\\Program Files (x86)\\Git\\bin",
+    ]) {
+      candidates.push(path.win32.join(dir, "bash.exe"));
+    }
+  } else {
+    // Linux 与 macOS（含 WSL）：bash 就在 PATH 上，不需要 Git Bash 定位。
+    // 这个分支不能放到末尾兜底——WSL 常挂着 Windows 盘的 Git（PATH 上有 git.exe），
+    // 按原顺序会推导出 Windows 的 bash.exe 并选中它，而它看不到 POSIX 路径的脚本
+    // （实测退出 127），所以 Windows 来源限定 win32，非 Windows 直接用 PATH 上的 bash。
+    for (const d of (process.env.PATH || "").split(path.delimiter).filter(Boolean)) {
+      candidates.push(path.join(d, "bash"));
+    }
   }
   return candidates.find(usable) || null;
 }

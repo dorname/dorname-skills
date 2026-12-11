@@ -1459,6 +1459,21 @@ def make_stub_bash(tmp, name="recbin"):
     return bindir, stub
 
 
+def make_node_path(tmp, name="nodebin"):
+    """只含 node 包装脚本的精简目录（bash 包装 exec 运行时解析的 node 真实路径，
+    写法同 make_lean_path）——把子进程 PATH 收窄到「有 node、无 bash」，保证
+    「定位全链失败」在任何 POSIX 平台都成立（node 与 bash 常同目录的形态上，
+    目录收窄不能直接用解释器所在目录）。返回目录路径。"""
+    d = Path(tmp) / name
+    d.mkdir(parents=True, exist_ok=True)
+    node_real = shutil.which("node")
+    assert node_real, "本机找不到 node（本条目用例依赖）"
+    w = d / "node"
+    w.write_bytes((f"#!{shutil.which('bash')}\nexec {shlex.quote(node_real)} \"$@\"\n").encode("utf-8"))
+    w.chmod(0o755)
+    return d
+
+
 def case_UT_S04_40(tmp):
     """init 与 sync 的转发与 Bash 定位：三个假 Bash 路径分别设 MALP_BASH 后执行
     malpctl init <项目> 与 malpctl sync <项目>——记录参数的假 Bash 收到 init.sh 或
@@ -1471,11 +1486,11 @@ def case_UT_S04_40(tmp):
     log = base / "bash.log"
 
     def malpctl(*args, malp_bash):
-        # PATH 收窄到 node 所在目录：本机 PATH 可能挂着 WSL 挂载盘上的 Windows Git
-        #（git.exe），会经 interop 调起 Windows bash——那是平台噪声，不在本用例断言
-        # 范围；三种场景的候选只来自 MALP_BASH 与定位链的其余来源。
-        node_dir = os.path.dirname(shutil.which("node"))
-        extra = {"PATH": node_dir, "MALP_BASH": malp_bash, "STUB_BASH_LOG": str(log)}
+        # PATH 用只含 node 包装的精简目录：node 与 bash 在同目录的 POSIX 形态上
+        # （如 /usr/bin），修正后 PATH 上的 bash 回退会让「全链失败」场景不再成立；
+        # 同时避开本机 PATH 可能挂着的 WSL 挂载盘 Windows Git（平台噪声）。
+        extra = {"PATH": str(make_node_path(base)), "MALP_BASH": malp_bash,
+                 "STUB_BASH_LOG": str(log)}
         code, out, err = run_bytes(["node", "bin/malpctl.js", *args], cwd=ROOT,
                                    env=child_env(base, extra=extra))
         return code, (out + err).decode("utf-8", errors="replace")
