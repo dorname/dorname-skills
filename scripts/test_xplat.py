@@ -578,6 +578,56 @@ def case_UT_S04_13(tmp):
 
 # 1.4 符号链接完整性
 
+def case_UT_S04_14(tmp):
+    """仓库换行规则：读仓库的 .gitattributes 并执行 git ls-files --eol——自有区块
+    存在且在托管区块之后，覆盖协议技能目录、scripts/ 下的 .py、bin/**、agent-collab
+    两目录与工作流文件；协议脚本、Python 脚本与命令行的索引与工作区换行均为 LF。
+    命令行目录（bin/）尚不存在：对虚拟路径用 git check-attr 断言规则已就位，
+    #34 新增文件后同一条用例自动覆盖实际文件。git 命令只用只读的（check-attr、ls-files）。"""
+    text = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+    assert "# <<< OpenLogos managed" in text, "托管区块结束标记应存在"
+    assert text.count("# >>> MALP (malp/v1)") == 1 and text.count("# <<< MALP (malp/v1)") == 1, \
+        "自有区块起止标记应各恰好一处"
+    head, own = text.split("# <<< OpenLogos managed", 1)
+    assert "# >>> MALP (malp/v1)" in own, "自有区块应整体位于托管区块之后"
+    for pattern in ("skills/multiagent-loop-protocol/**", "scripts/*.py", "bin/**",
+                    "agent-collab/scripts/**", "agent-collab/templates/**",
+                    ".github/workflows/**"):
+        assert pattern in own, f"自有区块应覆盖 {pattern}"
+
+    env = child_env(tmp)
+
+    def attr_of(path):
+        """git check-attr -z text eol 的 (text, eol) 取值。"""
+        code, out, err = run_bytes(["git", "check-attr", "-z", "text", "eol", "--", path],
+                                   cwd=ROOT, env=env)
+        assert code == 0, err.decode("utf-8", errors="replace")
+        parts = out.decode("utf-8").split("\0")
+        return parts[2], parts[5]
+
+    for path in ("skills/multiagent-loop-protocol/scripts/team.sh",
+                 "skills/multiagent-loop-protocol/scripts/lint.py",
+                 "skills/multiagent-loop-protocol/templates/onboarding.md",
+                 "skills/multiagent-loop-protocol/templates/injection-history.json",
+                 "skills/multiagent-loop-protocol/SKILL.md",
+                 "scripts/test_xplat.py",
+                 "agent-collab/scripts/lint.py",
+                 "agent-collab/templates/onboarding.md",
+                 "bin/malpctl.js",                    # 虚拟路径：规则先就位
+                 ".github/workflows/ci.yml"):          # 虚拟路径：规则先就位
+        assert attr_of(path) == ("set", "lf"), f"{path} 的 text/eol 应为 set/lf"
+
+    code, out, err = run_bytes(["git", "ls-files", "--eol", "--",
+                                "skills/multiagent-loop-protocol", "scripts",
+                                "agent-collab"], cwd=ROOT, env=env)
+    assert code == 0, err.decode("utf-8", errors="replace")
+    lines = out.decode("utf-8").splitlines()
+    assert lines, "自有路径下应有已跟踪文件"
+    for line in lines:
+        meta, path = line.split("\t", 1)
+        assert "i/lf" in meta and "w/lf" in meta, f"{path} 的索引/工作区换行应均为 LF：{meta}"
+
+
 def case_UT_S04_15(tmp):
     """worktree 建不出链接即回滚：链接桩在 PATH 首位（ln 遇 -s 改拷贝）、假项目是
     git 仓库且已铺设——create 以 1 退出，输出含「无法创建符号链接」与「已回滚」；
@@ -853,6 +903,7 @@ CASES = [
     ("UT-S04-11", case_UT_S04_11),
     ("UT-S04-12", case_UT_S04_12),
     ("UT-S04-13", case_UT_S04_13),
+    ("UT-S04-14", case_UT_S04_14),
     ("UT-S04-15", case_UT_S04_15),
     ("UT-S04-16", case_UT_S04_16),
     ("UT-S04-17", case_UT_S04_17),

@@ -7,3 +7,13 @@ logos/** -text
 .qoder/plugins/openlogos/** -text
 .workbuddy/plugins/openlogos/** -text
 # <<< OpenLogos managed <<<
+# >>> MALP (malp/v1): line-ending fidelity (do not edit) >>>
+# 自有路径限定模式（不用全局 *.py/*.sh——后写规则会覆盖托管区块的 -text，
+# 让索引即 CRLF 的托管资产在 git status 里变脏）：协议运行层全部统一 LF。
+skills/multiagent-loop-protocol/** text eol=lf
+scripts/*.py text eol=lf
+bin/** text eol=lf
+agent-collab/scripts/** text eol=lf
+agent-collab/templates/** text eol=lf
+.github/workflows/** text eol=lf
+# <<< MALP (malp/v1) <<<
