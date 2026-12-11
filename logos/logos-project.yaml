@@ -43,6 +43,16 @@ resource_index:
     desc: 验收报告。涉及 verify、部署或 smoke 结果、覆盖度分析、Gate 判定时必读。
   - path: logos/resources/test/core-S04-test-cases.md
     desc: S04 跨平台运行层与 npm 分发测试用例（解释器发现、UTF-8 标准流、换行保持、符号链接完整性、账本互斥锁、统一入口 malp、init.sh 铺设、注入段升级、malpctl 命令行、打包检查）。涉及 UT-S04 与 ST-S04 的实现与验收时必读；执行命令 python3 scripts/test_xplat.py。
+  - path: package.json
+    desc: npm 包清单（@dorname/multiagent-loop-protocol）：包名、版本 0.1.0、bin 映射 malpctl、files 白名单、engines.node 18 及以上；npm run pack:check 检查入口。
+  - path: bin/malpctl.js
+    desc: malpctl 命令行入口（零依赖 Node）：init/sync 转发包内脚本、install/uninstall 管理各 agent 技能目录（malpctl 渠道溯源标记）、doctor 只读诊断（平台支持等级、Node/Git/CLI/Bash/Python 探活、安装状态）。
+  - path: scripts/pack-check.js
+    desc: npm 打包检查脚本（npm run pack:check）：白名单路径、全 LF、可执行位、SKILL.md 元数据合规、无本机绝对路径与疑似凭据、bin 与 LICENSE 覆盖、包内协议脚本完整；--self-test 逐个制造违规自检。
+  - path: LICENSE
+    desc: Apache-2.0 许可证全文（版权行 Copyright 2026 dorname），公开发布的授权依据。
+  - path: .github/workflows/ci.yml
+    desc: GitHub Actions 持续集成：ubuntu/macos/windows 三平台矩阵（Windows 用 Git Bash），四段预跑回归脚本逐个执行；macOS 的真实运行证据来源。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案

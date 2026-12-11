@@ -1,6 +1,11 @@
 ---
 name: multiagent-loop-protocol
 description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、Codex、Gemini 等 CLI agent 在同一项目按「架构师-监督-执行」协作：operator 定目标 → 架构师拆依赖图 + team.sh 一键拉起团队 → 派单、认领、ACK 回执、独立复验、里程碑复核、归档交付。触发词：多 agent 协作 / agent 协作协议 / multi-agent loop / MALP / 监督执行协作 / 架构师编排 / 团队拉起 / 全流程开发 / blackboard 协作替代 / agent collaboration protocol / dual-loop
+license: Apache-2.0
+compatibility: Git 与 Bash 必需；Python 3.8 及以上；自动拉起团队另需 herdr 与受支持的 CLI（Claude Code、Codex、Gemini）。Linux 与 WSL 完整支持，macOS 支持，Windows 原生需 Git Bash（有条件支持：worktree 需原生符号链接，herdr 信道未验证缺省落手动清单），无 Git for Windows 的 Windows 不支持。
+metadata:
+  version: 0.1.0
+  protocol: malp/v1
 ---
 
 # MALP 多智能体循环协议（multiagent loop protocol）
@@ -41,6 +46,13 @@ description: MALP 多智能体循环协议（malp/v1）——让 Claude Code、C
 - **署名三种**：`监督(x)` / `执行(x)` / `operator(<名字>)`，无署名视为非法（名字可含字母数字下划线、空格、连字符、点号，模型名如 `gemini-2.5-pro`、`gpt-5.1` 可直接署名）
 
 ## 使用步骤
+
+> **经 npm 安装（得到命令行 malpctl，与 git clone 方式二选一）**：
+> `npm install -g @dorname/multiagent-loop-protocol`——命令与 `malpctl help` 的输出一致：
+> `malpctl init <项目目录>` 铺设项目（转发包内 init.sh）、`malpctl sync <项目目录>` 同步已铺设项目（转发包内 sync.sh）、
+> `malpctl install [--agent 名字[,名字...]|--all] [--force] [--dry-run]` 安装技能到各 agent 的个人技能目录、`malpctl uninstall [--agent ...]` 卸载、
+> `malpctl doctor` 只读诊断（平台与支持等级、Node 版本、Git 与各 CLI 可用性、Bash 解析、Python 探活、技能安装状态）、`malpctl version` 打印版本。
+> 经 npm 渠道安装的副本，升级走 `malpctl install` 或经 GitHub；**不要运行副本里的 install.sh**。
 
 > **安装到 CLI 个人 skills 目录（本仓库场景，init 之前可选）**：
 > `git clone` 本仓库后运行 `bash skills/multiagent-loop-protocol/scripts/install.sh`——缺省软链安装到 claude（`~/.claude/skills/`）与 codex（`~/.codex/skills/`）；
@@ -171,6 +183,7 @@ MALP 管 agent 协作编排（谁来做、怎么协调）；宿主工程方法�
 
 ## 注意事项
 
+- **两个安装渠道互不认领**：`malpctl install` 写 `.malpctl-install.json`，`install.sh --mode copy` 写 `.malp-install.json`，标记格式不同、互不认领对方的安装——目标目录里有对方的标记时，安装与卸载都拒绝并提示「这是另一渠道装的，切换渠道请先在原渠道卸载再重装」；带 `--force` 覆盖之前会先如实报出对方的标记再整体备份。经 npm 渠道安装的副本不要运行其中的 install.sh（升级走 `malpctl install` 或经 GitHub）
 - **已知局限**（每项括号内为自查/缓解要点）：CLAIM 生效性半机械校验（stale 判定 + `lint.py reclaim` 留痕覆盖失联与换人；防蓄意伪造仍靠监督复核归档署名）；archive 无调用者权限门（复验时核对 ARCHIVE.md 归档条目的审查结论署名）；并发写互斥依赖 fcntl（无 fcntl 平台退化为警告+无锁，单机 unix 环境下 claim/ack/archive/reclaim 已全临界区化）；watch 快照 diff 对完全相同文本行的重复出现不重复告警（CLAIM 含秒级时间戳，实际概率趋零），反向唤醒信道不可用时退化为纯日志（监督需人工轮询 watch.log）；team.sh 拉起两跳降级链（herdr：server running 时专用 workspace `malp-<项目名>` 隔离拉起，agent start 容忍 CLI 冷启动与首次 trust 确认屏——自动 send-keys 选信任后等待就绪再注入上岗词 → 手动清单，tmux 信道已移除）；`--cmd-template` 仅作用于手动清单，且显式传入时全局统一模板（与 per-agent CLI 差异化互斥——不指定则按各 agent 的 CLI 缺省预置 claude/codex/gemini 非交互启动命令），各 CLI 版本差异可能需自行调整；permissions.sh 两侧行为不对称（claude 命令级白名单 vs codex 项目级策略——Codex `untrusted`/known-safe allowlist 已于 0.149 退役，codex 侧仅 trusted 项目生效且首次打开需信任，缺省 `approval_policy = "never"` = 沙箱外命令不再询问——无人值守必需、安全边界由沙箱 workspace-write 承担，交互使用 `--codex-policy on-request` 回退；worktree.sh 已入白名单——R8 并行取任务高频依赖，弹确认即卡死；install.sh 仍不入集——operator 交互场景）；herdr 不可用时落手动清单（operator 逐 agent 复制命令自启，无 agent_status 观测面）；附着依赖调用方 herdr 上下文（`--workspace current` 的锚点只有两个来源：`--pane` 显式指定，或 herdr 注入的 `$HERDR_PANE_ID` 且 `$HERDR_ENV=1`——任何情况下不读取 UI 焦点 pane；`$HERDR_WORKSPACE_ID` 只在 tab 布局用来取工作区 id，不是锚点；脱离 herdr 会话运行 team.sh 时附着参数不可用，先 server running 并在 herdr 窗口内再拉起）；状态文件 `agent-collab/.team-state.json` 不进版本库（被 agent-collab/* 反向忽略规则覆盖，换机器 / clone 后缺失——stop 无状态文件时回退按 label `malp-<项目名>` 查找 owned 工作区，attached 团队跨机器无法精确 stop）；模型名不校验有效性（只做非空 / 无空白 / 不以 `-` 开头的安全校验，不做枚举——写错模型名由各 CLI 启动时报错，agent 可能起不来，核对 CLI 支持的模型名）；AGENTS.md / CLAUDE.md 会被宿主方法论的指令再生成（如 openlogos sync）抹掉 MALP 注入段（恢复路径：重跑 MALP sync.sh 再注入——sync.sh 经注入段标记块识别旧段，运行态 TASKS/NOTIFY 等零触碰）；全图完成度按条目号归并 ARCHIVE.md 与进行中区（同号复用属反模式，统计未定义）；主树内 worktree 断链绕过检测（worktree.sh 一律建在主树外 `.<repo名>-worktrees/`）；反向 ignore 依赖 gitignore re-include 语义（init 后 `git check-ignore -v agent-collab/TASKS.md` 应命中，`git check-ignore -v agent-collab/ARCHIVE.md agent-collab/scripts/lint.py` 应无输出）；注入段与上岗词原是 init 时的快照拷贝，MALP skill 升级后已铺设项目不自动获得新条款——已由 `sync.sh` 一键同步解决（注入段按已知版本逐行替换 + 存量无标记旧段按同一规则迁移 + templates/ 与协议脚本刷新，运行态零触碰；上岗词经模板刷新下次拉起自动生效，运行中团队仍持旧词）。同步的两处已知局限：未识别的注入段（标准条文被改写过，或某版本前几条之后接的是项目自定义条目而不是该版本余下的条文）需要人工处理一次——脚本保持文件原样并以退出码 3 报诊断，不猜不删；历史版本登记表靠人维护，漏登记只会让对应的旧铺设落到需人工处理，不会丢内容（对可能在标记块内写过自定义内容的旧项目，先 `--dry-run` 并备份指令文件）；重跑 init 不会覆盖已铺设资产（直接删 agent-collab/ 重铺会丢失进行中条目，慎用——升级场景一律用 sync.sh）；「依据:」字段是条目任务书的自由文本行（lint 不校验其内容，授权核对是 agent 纪律——模式一下监督复验时须核对条目「依据」与宿主守卫范围一致）。完整评审记录存于本仓库 `logos/changes/archive/20261030-0820-add-agent-collab-skill/reviews/`（skill 分发到目标项目后不可见，故要点已内联如上）
 - init 后建议自查：`git status` 确认 ARCHIVE.md/scripts/ 被跟踪、TASKS.md 被忽略
 - 黑板式「外环/内环」隐喻的原始实现参考 octoscode 仓库 OLP（`docs/OUTER_LOOP_PROTOCOL.md`）；本协议为模型无关的通用提炼
