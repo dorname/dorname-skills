@@ -372,6 +372,29 @@ def case_UT_S04_07(tmp):
         assert rc_g == rc_p, f"GBK 环境退出码应与正常环境一致：{rc_g} != {rc_p}\n{text}"
 
 
+def case_UT_S04_08(tmp):
+    """GBK 环境下 Bash 内嵌脚本的标准流：sync.sh 处理一个需人工处理的指令文件
+    （结论输出合法 UTF-8、退出码 3）与 permissions.sh（退出码 0）；两套环境各一份
+    独立假项目，退出码与正常环境一致。"""
+    for label in ("gbk", "plain"):
+        base = Path(tmp) / label
+        proj = make_git_project(base)
+        # 需人工处理的指令文件：起始标记后接非已知版本内容——sync 保持原样并报诊断，退出 3
+        write_lf(proj / "AGENTS.md",
+                 BEGIN_MARK + "\n项目自定义条文（不匹配任何已知版本）\n" + END_MARK + "\n")
+        env = child_env(base, extra={"PYTHONIOENCODING": "gbk"} if label == "gbk" else None)
+        rcs = []
+        for argv, kw in ((["bash", str(SKILL_SCRIPTS / "sync.sh"), "--project", str(proj)],
+                          "需人工处理"),
+                         (["bash", str(SKILL_SCRIPTS / "permissions.sh"), "--project", str(proj)],
+                          "[perm] claude 已写入")):
+            code, out, err = run_bytes(argv, cwd=proj, env=env)
+            text = out.decode("utf-8") + err.decode("utf-8")   # 严格解码：非合法 UTF-8 即抛
+            assert kw in text, f"{label} {' '.join(argv[1:2])}：{text}"
+            rcs.append(code)
+        assert rcs == [3, 0], f"{label} 退出码应为 [3, 0]（sync 需人工处理 / permissions 成功）：{rcs}"
+
+
 def case_UT_S04_09(tmp):
     """GBK 环境下 team.sh 的子进程输出按 UTF-8 解码：herdr 桩返回的 JSON 带非 ASCII
     字段（终端标题「架构师✓」、label「架构师✓工作区」），显式 herdr 信道启动 30 秒内
@@ -662,6 +685,7 @@ def case_UT_S04_45(tmp):
 
 CASES = [
     ("UT-S04-07", case_UT_S04_07),
+    ("UT-S04-08", case_UT_S04_08),
     ("UT-S04-09", case_UT_S04_09),
     ("UT-S04-10", case_UT_S04_10),
     ("UT-S04-11", case_UT_S04_11),

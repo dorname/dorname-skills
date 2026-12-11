@@ -15,6 +15,31 @@
 # 退出码：0 成功（含幂等无变化）/ 1 IO 或解析失败 / 2 用法错误
 set -u
 
+malp_find_python() {  # 发现可执行的 Python 3：MALP_PYTHON（非空时只试它）→ python3 → python → py -3
+  # 以真实执行为准：候选连同前缀参数执行 -c "import sys"，标准输入接空，退出码为 0 才算可用（商店占位桩非 0，自然跳过）。
+  # 结果：MALP_PY=可执行文件，MALP_PY_ARGS=可选前缀参数；全部不可用则报错并以 2 退出——调用点须在任何副作用之前。
+  # 本函数体在 team.sh / sync.sh / permissions.sh / malp 四处逐字一致，改动须经架构师统一下发。
+  local spec exe prefix tried
+  local -a specs
+  MALP_PY=""; MALP_PY_ARGS=""
+  if [ -n "${MALP_PYTHON:-}" ]; then
+    specs=("${MALP_PYTHON}|"); tried="$MALP_PYTHON"
+  else
+    specs=("python3|" "python|" "py|-3"); tried="python3、python、py -3"
+  fi
+  for spec in "${specs[@]}"; do
+    exe="${spec%%|*}"; prefix="${spec#*|}"
+    if "$exe" ${prefix:+"$prefix"} -c "import sys" </dev/null >/dev/null 2>&1; then
+      MALP_PY="$exe"; MALP_PY_ARGS="$prefix"; return 0
+    fi
+  done
+  echo "未找到可执行的 Python 3（已尝试 ${tried}）——请安装 Python 3.8 及以上，或用 MALP_PYTHON 指定" >&2
+  exit 2
+}
+malp_python() {  # 以 UTF-8 运行内嵌 Python：环境变量与 -X utf8 同时设置，标准流恒为 UTF-8（不受 PYTHONIOENCODING=gbk 影响）；参数原样透传
+  PYTHONIOENCODING=utf-8 "$MALP_PY" ${MALP_PY_ARGS:+"$MALP_PY_ARGS"} -X utf8 "$@"
+}
+
 ALLOW_ENTRIES=(
   'Bash(bash agent-collab/scripts/team.sh*)'
   'Bash(bash */agent-collab/scripts/team.sh*)'
@@ -63,19 +88,25 @@ fi
 MODE="add"; [ "$REMOVE" = 1 ] && MODE="remove"
 ACTION="写入"; [ "$REMOVE" = 1 ] && ACTION="移除"
 DRYFLAG=""; [ "$DRY" = 1 ] && DRYFLAG="1"
+malp_find_python   # 解释器发现（提案第 2 节）：参数解析与项目定位之后、写任何文件之前；失败以 2 退出
 
-# —— claude 侧：settings.json permissions.allow 合并/移除（python3 JSON 保序处理）——
+# —— claude 侧：settings.json permissions.allow 合并/移除（内嵌 Python JSON 保序处理）——
 claude_side() {
   MALP_ENTRIES="$(printf '%s\n' "${ALLOW_ENTRIES[@]}")" MALP_MODE="$MODE" MALP_DRY="$DRYFLAG" \
-  python3 - "$PROJECT/.claude/settings.json" <<'PY'
+  malp_python - "$PROJECT/.claude/settings.json" <<'PY'
 import json, os, sys
 path, mode, dry = sys.argv[1], os.environ["MALP_MODE"], os.environ.get("MALP_DRY") == "1"
 entries = [l for l in os.environ["MALP_ENTRIES"].splitlines() if l]
+eol = "\n"
 data = {}
 if os.path.exists(path):
     try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
+        with open(path, encoding="utf-8", newline="") as f:   # 不转换读入：保留原行尾供判定
+            raw = f.read()
+        i = raw.find("\n")
+        if i > 0 and raw[i - 1] == "\r":
+            eol = "\r\n"   # 首个行尾为 CRLF → 写出按 CRLF（混合换行按首个行尾归一）
+        data = json.loads(raw)
     except (json.JSONDecodeError, OSError) as e:
         print(f"[perm] settings.json 解析失败：{e}", file=sys.stderr); sys.exit(1)
 if not isinstance(data, dict):
@@ -105,7 +136,7 @@ else:
         print(f"[perm] claude {op}：{e}")
     if not dry:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline=eol) as f:   # 既有文件保持原换行风格，新建 LF
             json.dump(data, f, ensure_ascii=False, indent=2)
             f.write("\n")
         print(f"[perm] claude 已写入 {path}")
@@ -115,7 +146,7 @@ PY
 # —— codex 侧：config.toml managed 标记（裸键插首个 [table] 前 + table 块追加尾部）——
 codex_side() {
   MALP_MODE="$MODE" MALP_DRY="$DRYFLAG" MALP_POLICY="$CODEX_POLICY" \
-  python3 - "$PROJECT/.codex/config.toml" <<'PY'
+  malp_python - "$PROJECT/.codex/config.toml" <<'PY'
 import os, sys
 path, mode, dry = sys.argv[1], os.environ["MALP_MODE"], os.environ.get("MALP_DRY") == "1"
 policy = os.environ.get("MALP_POLICY", "never")
@@ -126,8 +157,14 @@ KEY_LINE = f'{KEY} = "{policy}"  # {MARK}'
 TBL_LINE = f"{TABLE}  # {MARK}"
 BLOCK = ["", BEGIN, TBL_LINE, "network_access = false", END]
 
-original = open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else None
-if original is None:
+eol = "\n"
+if os.path.exists(path):
+    raw = open(path, encoding="utf-8", newline="").read()   # 不转换读入：保留原行尾供判定
+    i = raw.find("\n")
+    if i > 0 and raw[i - 1] == "\r":
+        eol = "\r\n"   # 首个行尾为 CRLF → 写出按 CRLF（混合换行按首个行尾归一）
+    original = raw.splitlines()
+else:
     print("[perm] codex：config.toml 不存在——将创建（仅 trusted 项目生效）")
     original = []
 
@@ -174,7 +211,7 @@ if mode == "add":
     else:
         if not dry:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8", newline=eol) as f:   # 既有文件保持原换行风格，新建 LF
                 f.write("\n".join(new) + "\n")
             print(f"[perm] codex 已写入 {path}")
         print("[perm] codex 提示：Codex 无命令级白名单（untrusted 已于 0.149 退役），"
@@ -190,7 +227,7 @@ else:
     else:
         if not dry:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
+            with open(path, "w", encoding="utf-8", newline=eol) as f:   # 既有文件保持原换行风格，新建 LF
                 text = "\n".join(base)
                 f.write(text + "\n" if text else "")
             print(f"[perm] codex 已写入 {path}")
