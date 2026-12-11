@@ -20,8 +20,10 @@
   - ACK 定式：ACK(done|wontdo|blocked): 非空说明 —— 署名；blocked 说明必含「解除条件」
   - 审查结论(通过|打回|接受wontdo) 为终态：落有终态结论的条目不得残留进行中区（必须归档）
   - result.md 六字段：slug/outcome(done|wontdo|blocked)/updated_unix/turn/verified 三级/protocol=malp/v1
-并发安全（issue #2）：claim/ack/archive/reclaim 的「读-改-写-复验」整段在 TASKS.md.lock（flock）
-  临界区内执行；临时文件进程唯一（TASKS.md.tmp.<pid>）。无 fcntl 平台退化并警告。
+并发安全（issue #2）：claim/ack/archive/reclaim 的「读-改-写-复验」整段在 TASKS.md.lock
+  临界区内执行；临时文件进程唯一（TASKS.md.tmp.<pid>）。锁优先 fcntl（unix flock），
+  其次 msvcrt（Windows 首字节锁，拿不到每 0.2 秒重试，最多等 120 秒，MALP_LOCK_WAIT 可覆盖）；
+  两者都没有才退化并警告。
 启动自检：TASKS.md 为软链时校验目标存在；当前目录位于 worktree 内而 TASKS.md 为实体文件时报「疑似私建副本」。
 """
 import argparse
@@ -34,8 +36,13 @@ import time
 
 try:
     import fcntl
-except ImportError:  # 平台无 flock（如 Windows 原生）——写路径退化为无锁并警告
+except ImportError:  # 平台无 flock（如 Windows 原生）——由 msvcrt 分支负责
     fcntl = None
+
+try:
+    import msvcrt
+except ImportError:  # 非 Windows 平台——由 fcntl 分支负责
+    msvcrt = None
 
 PROTOCOL = "malp/v1"
 ENTRY_RE = re.compile(r"^### (\d+)\. (.+)$")
@@ -69,25 +76,76 @@ def die(msg, code=2):
     sys.exit(code)
 
 
+DEFAULT_LOCK_WAIT = 120  # msvcrt 路径的等待上限（秒）；MALP_LOCK_WAIT 可覆盖，仅供测试缩短等待
+
+
+def _lock_wait():
+    return int(os.environ.get("MALP_LOCK_WAIT", DEFAULT_LOCK_WAIT))
+
+
 @contextlib.contextmanager
 def tasks_lock(tasks_path):
-    """写路径互斥：flock 保护「读-改-写-复验」临界区，防并发丢失更新（issue #2）。
+    """写路径互斥：保护「读-改-写-复验」临界区，防并发丢失更新（issue #2）。
 
-    锁文件 TASKS.md.lock 为 agent-collab/ 运行态（被反向 ignore 忽略）。
-    无 fcntl 平台退化为无锁并警告——协议假定单机 unix 环境。"""
+    锁优先 fcntl（unix flock）；其次 msvcrt 锁住锁文件首字节，拿不到每 0.2 秒重试、
+    最多等 _lock_wait() 秒，超时报错退出；两者都没有才退化并警告。
+    锁文件 TASKS.md.lock 为 agent-collab/ 运行态（被反向 ignore 忽略），本身不读写内容。
+
+    加锁结构约束（详细设计第 8 节）：仍由 main 分发处统一加锁，临界区内不得调用任何
+    会再次加锁的路径——fcntl 下重复加锁立刻死锁、容易发现；msvcrt 下同进程重复加锁
+    表现为「拿不到锁而重试」，会被误报成等待超时。"""
     lock_path = tasks_path + ".lock"
     fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+    locked = False
     try:
         if fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_EX)
+            locked = True
+        elif msvcrt is not None:
+            deadline = time.monotonic() + _lock_wait()
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)   # 锁首字节（依赖限于 locking 与两个常量）
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        die(f"获取账本互斥锁超时（等待上限 {_lock_wait()} 秒）——另一进程可能长期占用锁文件，请稍后重试或人工清理", 1)
+                    time.sleep(0.2)
         else:
-            print("[lint] 警告：当前平台无 fcntl，本次写入未加互斥锁——并发 agent 场景请用 unix 环境或串行执行",
+            print("[lint] 警告：当前平台无 fcntl/msvcrt，本次写入未加互斥锁——并发 agent 场景请用 unix 环境或串行执行",
                   file=sys.stderr)
         yield
     finally:
-        if fcntl is not None:
+        if locked and fcntl is not None:
             fcntl.flock(fd, fcntl.LOCK_UN)
+        elif locked and msvcrt is not None:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass   # 未持有（如超时路径已被 die 中断）时解锁失败无需处理
         os.close(fd)
+
+
+def _read_text(path):
+    """读文本不做换行转换（newline=""，详细设计第 5 节）：保留原有行尾，与写侧同一套口径——
+    universal newlines 会把 CRLF 译成 LF，判定出的「原有风格」就失真了。"""
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def _detect_eol(path):
+    """目标文件的首个行尾风格（"\r\n" / "\n"）：文件不存在、为空或没有行尾时按 LF
+    （新建文件用 LF；混合换行按首个行尾的风格归一）。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(1 << 20)
+    except OSError:
+        return "\n"
+    i = head.find(b"\n")
+    if i == -1:
+        return "\n"
+    return "\r\n" if i > 0 and head[i - 1:i] == b"\r" else "\n"
 
 
 def find_tasks_path(explicit=None):
@@ -272,12 +330,12 @@ def validate_result(text):
 def run_validators(tasks_path, result_path):
     violations = []
     tasks_label = os.path.basename(tasks_path)
-    text = open(tasks_path, encoding="utf-8").read()
+    text = _read_text(tasks_path)
     violations += [(tasks_label, no, msg) for no, msg in validate_tasks(text)]
     if result_path:
         result_label = os.path.basename(result_path)
         violations += [(result_label, no, msg)
-                       for no, msg in validate_result(open(result_path, encoding="utf-8").read())]
+                       for no, msg in validate_result(_read_text(result_path))]
     if violations:
         for label, no, msg in violations:
             loc = f"{label} 第 {no} 行：" if no else f"{label}："
@@ -288,10 +346,11 @@ def run_validators(tasks_path, result_path):
 
 
 def _atomic_write(path, lines):
+    eol = _detect_eol(path)   # 保留目标文件原有换行风格；新建文件用 LF（详细设计第 5 节）
     tmp = f"{path}.tmp.{os.getpid()}"  # 进程唯一：并发进程互不消费对方临时文件（issue #2）
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write("\n".join(lines) + "\n")
+        with open(tmp, "w", encoding="utf-8", newline="") as f:   # newline=""：行尾由 eol 显式给出，不做平台转换
+            f.write(eol.join(lines) + eol)
         os.replace(tmp, path)
     except OSError as e:
         die(f"写 {os.path.basename(path)} 失败（{e}）——请重试；反复失败请检查磁盘与权限")
@@ -320,7 +379,7 @@ def _archived_nums(tasks_path):
     archive = os.path.join(os.path.dirname(os.path.abspath(tasks_path)), "ARCHIVE.md")
     nums = set()
     if os.path.exists(archive):
-        for ln in open(archive, encoding="utf-8"):
+        for ln in _read_text(archive).splitlines():
             m = ENTRY_RE.match(ln)
             if m:
                 nums.add(int(m.group(1)))
@@ -331,7 +390,7 @@ def _notify_beats(path):
     """NOTIFY.md 中每个执行名字的最后心跳/上岗 unix——stale 判定用（issue #3）。"""
     beats = {}
     if os.path.exists(path):
-        for ln in open(path, encoding="utf-8"):
+        for ln in _read_text(path).splitlines():
             m = re.match(r"^执行\(([\w .-]+)\) (?:上岗|心跳) (\d+)", ln)
             if m:
                 beats[m.group(1)] = max(beats.get(m.group(1), 0), int(m.group(2)))
@@ -343,12 +402,12 @@ def _owner_registered(collab, name):
     owners = os.path.join(collab, "OWNERS.md")
     if not os.path.exists(owners):
         return False
-    return any(re.match(rf"^主审\({re.escape(name)}\):", ln) for ln in open(owners, encoding="utf-8"))
+    return any(re.match(rf"^主审\({re.escape(name)}\):", ln) for ln in _read_text(owners).splitlines())
 
 
 def insert_receipt(tasks_path, num, line):
     """受控单行插入：仅在条目块末尾插入一行回执，其余字节不动，写后复验。"""
-    lines = open(tasks_path, encoding="utf-8").read().splitlines()
+    lines = _read_text(tasks_path).splitlines()
     start, end = _entry_block(lines, num)
     if start is None:
         die(f"条目 #{num} 不在进行中区（lint.py 校验查看现有条目）")
@@ -370,7 +429,7 @@ def cmd_ack(args):
 
 
 def cmd_claim(args):
-    text = open(args.tasks, encoding="utf-8").read()
+    text = _read_text(args.tasks)
     archived = _archived_nums(args.tasks)
     for e in parse_entries(text) or []:
         if e["num"] != args.entry:
@@ -396,7 +455,7 @@ def cmd_claim(args):
 
 def cmd_archive(args):
     tasks = args.tasks
-    text = open(tasks, encoding="utf-8").read()
+    text = _read_text(tasks)
     lines = text.splitlines()
     start, end = _entry_block(lines, args.entry)
     if start is None:
@@ -408,8 +467,9 @@ def cmd_archive(args):
     archive = os.path.join(collab, "ARCHIVE.md")
     if not os.path.exists(archive):
         die(f"未找到 {archive}（init 应铺设；缺文件请从 skill 模板补建后再归档）")
-    with open(archive, "a", encoding="utf-8") as f:
-        f.write("\n" + "\n".join(block) + "\n")
+    archive_eol = _detect_eol(archive)   # 追加段沿用 ARCHIVE.md 原有换行风格（详细设计第 5 节）
+    with open(archive, "a", encoding="utf-8", newline="") as f:
+        f.write(archive_eol + archive_eol.join(block) + archive_eol)
     del lines[start:end]
     _atomic_write(tasks, lines)
     repo = os.path.dirname(collab)
@@ -427,7 +487,7 @@ def cmd_archive(args):
 def cmd_status(args):
     """全局视图（issue #3/#4）：进行中条目、CLAIM 时效与 stale、信箱、归档汇总。只读，退出码恒 0。"""
     tasks = args.tasks
-    text = open(tasks, encoding="utf-8").read()
+    text = _read_text(tasks)
     now = int(time.time())
     stale_after = args.stale_after
     collab = os.path.dirname(os.path.abspath(tasks))
@@ -472,7 +532,7 @@ def cmd_status(args):
     arch_ms = {}
     if os.path.exists(archive_path):
         cur_num = None
-        for ln in open(archive_path, encoding="utf-8").read().splitlines():
+        for ln in _read_text(archive_path).splitlines():
             m = ENTRY_RE.match(ln)
             if m:
                 cur_num = int(m.group(1))
@@ -501,7 +561,7 @@ def cmd_status(args):
     pending = [q for q in qs if q not in answered]
     unsigned = []
     for a in sorted(answered):
-        txt = open(os.path.join(adir, a), encoding="utf-8").read()
+        txt = _read_text(os.path.join(adir, a))
         if not ANSWER_SIGNATURE_RE.search(txt):
             unsigned.append(a)
     print(f"[status] 问询信箱：待答复 {len(pending)}（{', '.join(pending) or '-'}）｜ "
@@ -516,7 +576,7 @@ def cmd_answer(args):
     os.makedirs(adir, exist_ok=True)
     afile = os.path.join(adir, f"{args.entry}-{args.seq}.md")
     if os.path.exists(afile):
-        existing = open(afile, encoding="utf-8").read()
+        existing = _read_text(afile)
         if ANSWER_SIGNATURE_RE.search(existing):
             die(f"answers/{args.entry}-{args.seq}.md 已存在且含合法签名——一问一答，不重复落"
                 "（即便 --force 也拒绝覆盖合法答复）")
@@ -527,8 +587,9 @@ def cmd_answer(args):
         die(f"OWNERS.md 未登记主审({args.as_name})——先按 R7 登记主审域（单行追加），"
             "或使用 --role operator（operator 答复免主审登记）")
     line = f"答复({args.role}({args.as_name})): {args.message} —— {args.role}({args.as_name})"
-    with open(afile, "w", encoding="utf-8") as f:
-        f.write(f"时间: {int(time.time())}\n{line}\n")
+    answer_eol = _detect_eol(afile)   # 新建按 LF；--force 覆盖占坑文件时沿用其原有风格
+    with open(afile, "w", encoding="utf-8", newline="") as f:
+        f.write(f"时间: {int(time.time())}{answer_eol}{line}{answer_eol}")
     print(f"[answer] 已落答复：answers/{args.entry}-{args.seq}.md")
     print(f"[answer] 执行 agent 的 ask.sh 将校验签名后消费本答复")
 
@@ -540,7 +601,7 @@ def cmd_reclaim(args):
     by = args.by_name.strip()
     if not re.fullmatch(r"(监督|operator)\([\w .-]+\)", by):
         die("reclaim 仅监督/operator 可调用：--by 须为 监督(x) 或 operator(x)")
-    lines = open(tasks, encoding="utf-8").read().splitlines()
+    lines = _read_text(tasks).splitlines()
     start, end = _entry_block(lines, args.entry)
     if start is None:
         die(f"条目 #{args.entry} 不在进行中区")
@@ -565,6 +626,14 @@ def cmd_reclaim(args):
 
 
 def main():
+    # 入口把标准流重配置为 UTF-8（详细设计第 4 节）：环境显式设了 PYTHONIOENCODING=gbk 时，
+    # 标准流会跟随系统区域设置变 GBK。放在 main() 里而非模块顶层——作为模块被导入并调用
+    # main() 时同样生效；被重定向成没有 reconfigure 方法的对象时安静跳过。
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError, OSError):
+            pass
     argv = sys.argv[1:]
     if argv and argv[0] in ("ack", "claim", "archive", "status", "answer", "reclaim"):
         cmd = argv[0]
