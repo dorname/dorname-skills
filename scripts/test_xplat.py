@@ -1332,7 +1332,82 @@ def case_ST_S04_01(tmp):
     assert code == 0 and "malp-archive: 1" in out, out
 
 
-# 1.7 注入段升级 / 1.8 npm 命令行与打包（用例由 #30、#33～#39 落地）
+# 1.7 注入段升级
+
+def current_segment_lines():
+    """onboarding.md「## 1. 指令文件注入段」节内第一个 markdown 代码块的行（含首行
+    起始标记 BEGIN），即 sync.sh 写入的新块正文——动态提取，不手抄条文。"""
+    lines = (SKILL_SCRIPTS.parent / "templates" / "onboarding.md").read_text(encoding="utf-8").splitlines()
+    seg, insec, incode = [], False, False
+    for ln in lines:
+        if incode:
+            if ln.startswith("```"):
+                break
+            seg.append(ln)
+            continue
+        if ln.startswith("## "):
+            insec = "指令文件注入段" in ln
+            continue
+        if insec and ln.startswith("```markdown"):
+            incode = True
+    assert seg and seg[0] == BEGIN_MARK, "源注入段提取失败"
+    return seg
+
+
+NEW_SEGMENT = current_segment_lines()          # 当前版本的正文（首行为 BEGIN）
+NEW_BLOCK_LINES = NEW_SEGMENT + [END_MARK]     # 新标记块（sync.sh 写入的形态）
+
+
+def case_UT_S04_32(tmp):
+    """历史版本块升级：两份 AGENTS.md——一份是登记表里最新历史版本的块，升级后等于
+    新块；另一份同版本且标题后夹两行自定义内容，升级后为新块加保留下来的两行，
+    顺序不变。条文从登记表与 onboarding.md 动态提取，不手抄。"""
+    v2 = LAST_VERSION_LINES
+    head, tail = v2[0], v2[2:]   # v2[0]=H2 标题，v2[1]=标题后的空行（登记表既有约定）
+    for with_custom in (False, True):
+        proj = make_git_project(Path(tmp) / f"case{int(with_custom)}", scripts=("sync.sh",))
+        if with_custom:
+            lines = [BEGIN_MARK, head, "", "自定义声明一", "自定义声明二", "", *tail, END_MARK]
+        else:
+            lines = [BEGIN_MARK, *v2, END_MARK]
+        write_eol_file(proj / "AGENTS.md", lines, "\n")
+        before = (proj / "AGENTS.md").read_bytes()
+        rc, out = run(["bash", str(SKILL_SCRIPTS / "sync.sh"), "--project", str(proj)],
+                      cwd=tmp, env=child_env(tmp))
+        assert rc == 0, f"with_custom={with_custom}：{out}"
+        assert "注入段已升级" in out and "v2" in out, out
+        after = (proj / "AGENTS.md").read_text(encoding="utf-8")
+        expected = "\n".join(NEW_BLOCK_LINES + (["", "自定义声明一", "自定义声明二", ""] if with_custom else [])) + "\n"
+        assert after == expected, f"with_custom={with_custom}\n--- 实际 ---\n{after}\n--- 期望 ---\n{expected}"
+        assert "10. 用户/系统的当前指令" in after and "不要用 PowerShell" in after, "升级后应为新版条文"
+        assert "9. 用户/系统的当前指令" not in after, "旧版条文应被删除"
+        if with_custom:
+            assert after.index("自定义声明一") < after.index("自定义声明二"), "两行自定义应保持顺序"
+        assert "需人工处理" not in out, out
+
+
+def case_UT_S04_33(tmp):
+    """前几条加自定义条目仍需人工处理：AGENTS.md 是最新历史版本的前 7 条、3 行自定义
+    条目、后续章节——文件字节不变；输出含「需人工处理」；退出码 3。条文从登记表取，
+    不手抄。"""
+    v2 = LAST_VERSION_LINES
+    idx7 = next(i for i, l in enumerate(v2) if l.startswith("7. "))
+    end7 = idx7 + 2 if v2[idx7 + 1].startswith("   ") else idx7 + 1   # 第 7 条的续行计入
+    proj = make_git_project(tmp, scripts=("sync.sh",))
+    lines = ([BEGIN_MARK, *v2[:end7], "8. 自定义条目一", "9. 自定义条目二", "10. 自定义条目三", ""],
+             ["## 后续章节", "后续正文"])
+    flat = [l for part in lines for l in part]
+    write_eol_file(proj / "AGENTS.md", flat, "\n")
+    before = (proj / "AGENTS.md").read_bytes()
+    rc, out = run(["bash", str(SKILL_SCRIPTS / "sync.sh"), "--project", str(proj)],
+                  cwd=tmp, env=child_env(tmp))
+    assert rc == 3, out
+    assert "需人工处理" in out, out
+    assert "v2" in out, "应报出最接近的候选版本：{out}"
+    assert (proj / "AGENTS.md").read_bytes() == before, "需人工处理时文件字节应不变"
+
+
+# 1.8 npm 命令行与打包（用例由 #33～#39 落地）
 # 2.1 场景测试（ST-S04-01 已由 #29 落地）
 
 # 1.9 并入的小瑕疵（UT-S04-45 由 #20 落地；其余小节无用例）
@@ -1390,6 +1465,8 @@ CASES = [
     ("UT-S04-28", case_UT_S04_28),
     ("UT-S04-29", case_UT_S04_29),
     ("UT-S04-30", case_UT_S04_30),
+    ("UT-S04-32", case_UT_S04_32),
+    ("UT-S04-33", case_UT_S04_33),
     ("UT-S04-45", case_UT_S04_45),
     ("UT-S04-46", case_UT_S04_46),
     ("ST-S04-01", case_ST_S04_01),
