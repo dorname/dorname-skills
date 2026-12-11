@@ -4,7 +4,7 @@ project:
   methodology: OpenLogos
 tech_stack: {}
 scenario_counter:
-  next_id: 4
+  next_id: 5
 modules:
   - id: core
     name: Skills 资产管理
@@ -41,6 +41,8 @@ resource_index:
     desc: S01 测试用例。涉及 S01 单元测试与场景测试的实现与验收时必读。
   - path: logos/resources/verify/acceptance-report.md
     desc: 验收报告。涉及 verify、部署或 smoke 结果、覆盖度分析、Gate 判定时必读。
+  - path: logos/resources/test/core-S04-test-cases.md
+    desc: S04 跨平台运行层与 npm 分发测试用例（解释器发现、UTF-8 标准流、换行保持、符号链接完整性、账本互斥锁、统一入口 malp、init.sh 铺设、注入段升级、malpctl 命令行、打包检查）。涉及 UT-S04 与 ST-S04 的实现与验收时必读；执行命令 python3 scripts/test_xplat.py。
 conventions:
   - 遵循 OpenLogos 三层推进模型（Why → What → How）
   - 每次变更必须先创建 logos/changes/ 变更提案

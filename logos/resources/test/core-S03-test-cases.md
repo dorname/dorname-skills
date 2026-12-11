@@ -63,11 +63,13 @@
 
 ### 1.4 运行行为、资产与共享 runner（来源：详细设计第 1 节、第 3 节、第 4 节）
 
+> 合并说明：协议脚本由 7 个增至 9 个（新增 `malp` 与 `init.sh`），只改 UT-S03-19 的预期，其余各行原样保留。
+
 | ID | 描述 | 来源 | 前置条件 | 输入 | 预期输出 |
 |----|------|------|---------|------|---------|
 | UT-S03-17 | 多指令文件各自独立判定 | 详细设计第 3 节 | `AGENTS.md` 为改写过的历史版本（同 UT-S03-11）；`CLAUDE.md` 为 v0 无标记段后接二级章节 | 执行 sync | `AGENTS.md` 字节不变；`CLAUDE.md` 升级为新块且后续章节逐字不变；退出码 3；摘要列出 `AGENTS.md` 的原因 |
 | UT-S03-18 | dry-run 零落盘且结论一致 | 详细设计第 3 节 | 假项目的 `AGENTS.md` 可升级（同 UT-S03-04）、`CLAUDE.md` 纯幂等（同 UT-S03-03）、`GEMINI.md` 需人工处理（同 UT-S03-11）；资产为旧版占位 | ① 带 `--dry-run` 执行；② 不带参数再执行一次 | ① 三个文件与两个资产目录全部字节不变，输出含三个文件各自的结论（升级及命中版本、已是最新、需人工处理及原因），退出码 3；② 各文件结论与 ① 逐项一致，实际改写结果符合各自用例的期望，退出码 3 |
-| UT-S03-19 | 需人工处理时资产仍同步 | 详细设计第 3 节 | `AGENTS.md` 为改写过的历史版本；资产为旧版占位 | 执行 sync | `agent-collab/scripts` 的 7 个协议脚本与 `agent-collab/templates` 的全部模板文件与源逐字一致；退出码 3 |
+| UT-S03-19 | 需人工处理时资产仍同步 | 详细设计第 3 节 | `AGENTS.md` 为改写过的历史版本；资产为旧版占位 | 执行 sync | `agent-collab/scripts` 的全部协议脚本（9 个：lint.py、team.sh、watch.sh、ask.sh、worktree.sh、permissions.sh、sync.sh、malp、init.sh）与 `agent-collab/templates` 的全部模板文件与源逐字一致；退出码 3 |
 | UT-S03-20 | 登记表缺失或损坏的保守行为 | 详细设计第 1 节 | 源副本三种：没有 `templates/injection-history.json`；该文件不是合法 JSON；`versions` 不是数组。每种各配两个假项目，`AGENTS.md` 分别为纯幂等与 v0 无标记段后接二级章节 | 对三种源副本各执行两次 sync | 六次运行均正常结束、不输出异常栈；纯幂等文件判已是最新、字节不变、退出码 0；v0 无标记段文件判需人工处理、字节不变、退出码 3 |
 | UT-S03-21 | dry-run 资产清单与实际一致 | 详细设计第 3 节 | 源副本的 `templates/` 下多一个子目录（内含一个文件）；假项目 `AGENTS.md` 为纯幂等 | ① 带 `--dry-run` 执行；② 再执行一次 | ① 输出的模板刷新数等于 `templates/` 下的常规文件数（不含子目录及其内文件）；② 实际刷新的文件数与 ① 的数字相同，子目录没有被复制进假项目 |
 | UT-S03-22 | 历史版本登记表有效 | 详细设计第 1 节 | 仓库源文件 `skills/multiagent-loop-protocol/templates/injection-history.json` | 读取并检查 | 可解析且 `malp` 为 `malp/v1`；每个版本的 `version`、`source_commit`、`lines` 齐全，`lines` 非空且不含起始或结束标记行；任意两个版本的 `lines` 不相同；每个版本的 `lines` 都不等于当前正文 |

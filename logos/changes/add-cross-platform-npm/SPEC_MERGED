@@ -1,0 +1,98 @@
+{
+  "type": "merge_complete",
+  "completed_at": "2026-12-11T12:32:10.459Z",
+  "test_change_set": {
+    "schema": "openlogos/test-change-set@1",
+    "change": "add-cross-platform-npm",
+    "module": "core",
+    "source": "semantic-before-after-diff",
+    "changed_test_ids": [
+      "ST-S04-01",
+      "ST-S04-02",
+      "ST-S04-03",
+      "UT-S03-19",
+      "UT-S04-01",
+      "UT-S04-02",
+      "UT-S04-03",
+      "UT-S04-04",
+      "UT-S04-05",
+      "UT-S04-06",
+      "UT-S04-07",
+      "UT-S04-08",
+      "UT-S04-09",
+      "UT-S04-10",
+      "UT-S04-11",
+      "UT-S04-12",
+      "UT-S04-13",
+      "UT-S04-14",
+      "UT-S04-15",
+      "UT-S04-16",
+      "UT-S04-17",
+      "UT-S04-18",
+      "UT-S04-19",
+      "UT-S04-20",
+      "UT-S04-21",
+      "UT-S04-22",
+      "UT-S04-23",
+      "UT-S04-24",
+      "UT-S04-25",
+      "UT-S04-26",
+      "UT-S04-27",
+      "UT-S04-28",
+      "UT-S04-29",
+      "UT-S04-30",
+      "UT-S04-31",
+      "UT-S04-32",
+      "UT-S04-33",
+      "UT-S04-34",
+      "UT-S04-35",
+      "UT-S04-36",
+      "UT-S04-37",
+      "UT-S04-38",
+      "UT-S04-39",
+      "UT-S04-40",
+      "UT-S04-41",
+      "UT-S04-42",
+      "UT-S04-43",
+      "UT-S04-44",
+      "UT-S04-45"
+    ],
+    "removed_test_ids": [],
+    "targets": [
+      {
+        "target_path": "logos/resources/test/core-S03-test-cases.md",
+        "before_sha256": "63aa87ff1e8810ccd257b92e12ded6207bc749cf2a9b8bcee369d64dd56062bd",
+        "after_sha256": "de8a2f71a2b802af7ceaf3884121aaa70ffc61ddfa66485560f0593c5b542e3e"
+      },
+      {
+        "target_path": "logos/resources/test/core-S04-test-cases.md",
+        "before_sha256": null,
+        "after_sha256": "7115c6c8f65d08034da4b0e460453f8ae49d5ccecb4733c502ccc359b7dc0f1a"
+      }
+    ],
+    "sha256": "sha256:aadc1f85ce5fa78d3327f0c7ab0d1011374bb5d31d5a36917df41d7b20e7daa9"
+  },
+  "merge_baseline": {
+    "schema": "openlogos/merge-baseline@1",
+    "delta_digest": "sha256:871ae7c0ce5621e8302058895fba04ff8c24458de3fb01abcbeda6289397f135",
+    "targets": [
+      {
+        "path": "logos/resources/test/core-S03-test-cases.md",
+        "mode": "MODIFY",
+        "before": {
+          "sha256": "63aa87ff1e8810ccd257b92e12ded6207bc749cf2a9b8bcee369d64dd56062bd",
+          "git_blob": "8752242eedd1c88ad944d3f9c165b16467cd7114"
+        },
+        "after_sha256": "de8a2f71a2b802af7ceaf3884121aaa70ffc61ddfa66485560f0593c5b542e3e"
+      },
+      {
+        "path": "logos/resources/test/core-S04-test-cases.md",
+        "mode": "CREATE",
+        "before": null,
+        "after_sha256": "7115c6c8f65d08034da4b0e460453f8ae49d5ccecb4733c502ccc359b7dc0f1a"
+      }
+    ],
+    "prototypes": []
+  },
+  "amendments": []
+}
