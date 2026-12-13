@@ -422,7 +422,8 @@ build_cmd() {  # $1=cli  $2=prompt 原文  $3=该 agent 实际生效模型（空
   if [ -n "$CMD_TEMPLATE" ]; then
     tmpl="$CMD_TEMPLATE"
     if [ -n "$model" ]; then
-      em="${model//\'/\'\\\'\'}"   # POSIX 单引号转义：内部 ' 替换为 '\''
+      mrep="'\\''"   # 单引号的 POSIX 转义值也先落变量，避免 Bash 3.2 保留替换段反斜杠
+      em="${model//\'/$mrep}"   # 内部 ' 替换为 '\''
       mrep="--model '$em'"   # 先构造替换值：Bash 3.2 会把替换段里的 \' 留成字面反斜杠
       case "$tmpl" in
         *"{model} "*)
@@ -444,7 +445,8 @@ build_cmd() {  # $1=cli  $2=prompt 原文  $3=该 agent 实际生效模型（空
       esac
     fi
   elif [ -n "$model" ]; then
-    em="${model//\'/\'\\\'\'}"
+    mrep="'\\''"
+    em="${model//\'/$mrep}"
     tmpl="$cli --model '$em' \"{prompt}\""
   else
     tmpl="$cli \"{prompt}\""   # 不传模型：与现状逐字一致（不含 --model）
