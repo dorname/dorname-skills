@@ -313,6 +313,7 @@ esac
 # —— ② 静态资产刷新（templates/ 整目录 + 协议脚本）——
 # 计数与实际复制走同一个判定：模板只算源目录下的常规文件，脚本只算存在的协议脚本。
 TPL_N=$(find "$SRC/templates" -maxdepth 1 -type f | wc -l)
+TPL_N=$((TPL_N + 0))   # BSD/macOS wc 输出前导空格；算术归一化保持跨平台输出逐字一致
 SCR_N=0
 for s in "${PROTO_SCRIPTS[@]}"; do
   [ -f "$SRC/scripts/$s" ] && SCR_N=$((SCR_N + 1))
