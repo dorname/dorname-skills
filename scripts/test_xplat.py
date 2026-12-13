@@ -624,8 +624,10 @@ def case_UT_S04_06(tmp):
 # 1.2 标准流编码
 
 RUNNER_PROBE_SOURCE = (
+    "import os\n"
     "import sys\n"
     "sys.dont_write_bytecode = True\n"   # 导入共享 reporter 不在 scripts/ 下留 __pycache__
+    "os.environ.pop('OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS', None)\n"   # 编码探针使用假的 UT-X-PROBE
     "sys.path.insert(0, sys.argv[1])\n"
     "from openlogos_reporter import run_cases\n"
     "rc = run_cases([(\"UT-X-PROBE\", lambda t: None)], \"S9X\","

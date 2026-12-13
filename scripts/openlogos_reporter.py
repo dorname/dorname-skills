@@ -76,6 +76,21 @@ class CaseSkipped(Exception):
     pass
 
 
+def _eligible_cases(cases):
+    """OpenLogos 切片验收只执行并上报本轮 eligible 用例；未设置变量时保持全量运行。"""
+    raw = os.environ.get("OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS")
+    if raw is None:
+        return list(cases)
+    try:
+        eligible = json.loads(raw)
+    except ValueError as e:
+        raise ValueError("OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS 不是合法 JSON") from e
+    if not isinstance(eligible, list) or not all(isinstance(case_id, str) for case_id in eligible):
+        raise ValueError("OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS 必须是用例 ID 字符串数组")
+    allowed = set(eligible)
+    return [(case_id, fn) for case_id, fn in cases if case_id in allowed]
+
+
 def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="回归", allow_skip=None):
     """逐条执行用例并上报。
 
@@ -83,12 +98,15 @@ def run_cases(cases, scenario, *, result_path=None, tmp_prefix="case-", label="�
     （AssertionError 记其消息，其他异常记「类型: 消息」，不让 runner 中断）。
     每条用例独占一个系统临时目录，跑完即删。
     result_path 缺省为仓库的结果文件；测试本模块自身时可指向临时文件。
+    OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS 存在时，只执行并上报列表内的用例；
+    其余用例属于未来切片，不打印结果行，也不写入账本。
     allow_skip：允许「环境感知跳过」的用例 ID 白名单（默认 None=不允许任何跳过）。
     仅当 os.name == "nt" 且 case_id 在白名单内、原因非空时，抛 CaseSkipped 才按
     status="skip" 上报（stdout 打印 ⊘ 行）；其他任何平台或任何用例抛 CaseSkipped
     一律按 fail 上报（退出码 1）——skip 永不静默。
     返回退出码：0 全部通过，1 至少一条失败。
     """
+    cases = _eligible_cases(cases)
     result_path = Path(result_path) if result_path is not None else DEFAULT_RESULT_PATH
     results = []
     any_fail = False

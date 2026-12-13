@@ -15,10 +15,12 @@ scripts/openlogos_reporter.py 按用例 ID 合并写入 logos/resources/verify/t
 import contextlib
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 # 入口把标准流重配置为 UTF-8（详细设计第 4 节）：环境显式设了 PYTHONIOENCODING=gbk 时，
 # 标准流会跟随系统区域设置变 GBK；标准流被重定向成没有 reconfigure 方法的对象时安静跳过。
@@ -421,8 +423,11 @@ def case_UT_S03_23(tmp):
     write(result, json.dumps({"id": "UT-S02-01", "status": "pass"}) + "\n")
     cases = [("UT-X-01", lambda t: None), ("UT-X-02", lambda t: None), ("UT-X-03", lambda t: None)]
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = run_cases(cases, "S03", result_path=result, tmp_prefix="runner-")
+    # 自测使用假用例 ID：显式给出夹具范围，避免继承外层 verify 的 eligible 集合。
+    fixture_scope = json.dumps(["UT-X-01", "UT-X-02", "UT-X-03"])
+    with mock.patch.dict(os.environ, {"OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS": fixture_scope}):
+        with contextlib.redirect_stdout(buf):
+            rc = run_cases(cases, "S03", result_path=result, tmp_prefix="runner-")
     out = buf.getvalue()
     assert rc == 0
     for case_id, _ in cases:
@@ -432,6 +437,26 @@ def case_UT_S03_23(tmp):
     for r in recs[1:]:
         assert r["status"] == "pass" and r["scenario"] == "S03" and r["timestamp"]
         assert {"id", "scenario", "status", "timestamp"} <= set(r)
+
+    # 切片验收：eligible 之外的用例不得执行、打印或写入账本；变量恢复由 mock 保证。
+    eligible_result = Path(tmp) / "eligible-results.jsonl"
+    ran = []
+    scoped_cases = [
+        ("UT-X-01", lambda t: ran.append("UT-X-01")),
+        ("UT-X-PENDING", lambda t: ran.append("UT-X-PENDING")),
+        ("UT-X-02", lambda t: ran.append("UT-X-02")),
+    ]
+    eligible = json.dumps(["UT-X-01", "UT-X-02"])
+    buf = io.StringIO()
+    with mock.patch.dict(os.environ, {"OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS": eligible}):
+        with contextlib.redirect_stdout(buf):
+            rc = run_cases(scoped_cases, "S03", result_path=eligible_result, tmp_prefix="runner-")
+    out = buf.getvalue()
+    assert rc == 0 and ran == ["UT-X-01", "UT-X-02"]
+    assert "UT-X-PENDING" not in out, out
+    recs = [json.loads(l) for l in read(eligible_result).splitlines()]
+    assert [r["id"] for r in recs] == ["UT-X-01", "UT-X-02"]
+    assert all(r["status"] == "pass" for r in recs)
 
 
 def case_UT_S03_24(tmp):
@@ -449,8 +474,10 @@ def case_UT_S03_24(tmp):
 
     cases = [("UT-Y-01", ok), ("UT-Y-02", bad), ("UT-Y-03", boom)]
     buf = io.StringIO()
-    with contextlib.redirect_stdout(buf):
-        rc = run_cases(cases, "S03", result_path=result, tmp_prefix="runner-")
+    fixture_scope = json.dumps(["UT-Y-01", "UT-Y-02", "UT-Y-03"])
+    with mock.patch.dict(os.environ, {"OPENLOGOS_VERIFY_ELIGIBLE_TEST_IDS": fixture_scope}):
+        with contextlib.redirect_stdout(buf):
+            rc = run_cases(cases, "S03", result_path=result, tmp_prefix="runner-")
     out = buf.getvalue()
     assert rc == 1
     assert "✗ UT-Y-02 — 断言失败" in out and "✗ UT-Y-03 — RuntimeError: 意外" in out, out
