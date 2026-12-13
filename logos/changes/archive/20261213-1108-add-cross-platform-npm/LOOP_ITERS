@@ -1,0 +1,2 @@
+{"iter":1,"node":"verify","result":"fail","module":"core","timestamp":"2026-12-13T02:53:24.959Z","verify_mode":"slice-checkpoint","attempted_slice_id":"slice-01-xplat-runtime","slice":"slice-01-xplat-runtime"}
+{"iter":2,"node":"verify","result":"fail","module":"core","timestamp":"2026-12-13T03:03:20.352Z","verify_mode":"slice-checkpoint","attempted_slice_id":"slice-01-xplat-runtime","slice":"slice-01-xplat-runtime"}
