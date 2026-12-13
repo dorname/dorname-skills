@@ -423,15 +423,16 @@ build_cmd() {  # $1=cli  $2=prompt 原文  $3=该 agent 实际生效模型（空
     tmpl="$CMD_TEMPLATE"
     if [ -n "$model" ]; then
       em="${model//\'/\'\\\'\'}"   # POSIX 单引号转义：内部 ' 替换为 '\''
+      mrep="--model '$em'"   # 先构造替换值：Bash 3.2 会把替换段里的 \' 留成字面反斜杠
       case "$tmpl" in
         *"{model} "*)
           # {model} 连同其后紧邻的一个空白整体替换（监督条目 11 问询 11-1 裁决 (a)）：
           # 有模型时展开为 --model '<模型>' 加一个空格，使模板自带空格不残留双空格
-          tmpl="${tmpl//\{model\} /--model \'$em\' }" ;;
+          tmpl="${tmpl//\{model\} /$mrep }" ;;
         *" {model}"*)
-          tmpl="${tmpl// \{model\}/ --model \'$em\'}" ;;   # 后无空白则连同其前一个空白
+          tmpl="${tmpl// \{model\}/ $mrep}" ;;   # 后无空白则连同其前一个空白
         *"{model}"*)
-          tmpl="${tmpl//\{model\}/--model \'$em\'}" ;;
+          tmpl="${tmpl//\{model\}/$mrep}" ;;
         *)
           echo "[team] --cmd-template 未包含 {model} 占位，模型参数未生效" >&2 ;;
       esac
