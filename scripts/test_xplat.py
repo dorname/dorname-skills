@@ -154,18 +154,18 @@ sys.exit(0)
 
 
 def bash_shebang():
-    """bash 包装脚本的 shebang：解释器的绝对路径 POSIX 形态（经 to_posix_path 转换，
-    Linux/macOS 为系统 bash 路径，Windows 为 Git Bash 的 bash.exe 挂载形态）——
-    不能用 #!/usr/bin/env bash：精简 PATH 场景里 env 会在 PATH 上找到精简目录里的
-    bash 包装脚本自身，造成无限递归。"""
+    """包装脚本 shebang：Windows 固定用 Git Bash 自带的 /bin/sh，避免含空格的
+    Git 安装路径被 shebang 截断；POSIX 用系统 bash 绝对路径。不能用 env bash：
+    精简 PATH 场景里 env 会找到包装脚本自身，造成无限递归。"""
+    if os.name == "nt":
+        return "#!/bin/sh"
     bash = find_bash() or shutil.which("bash") or ""
     return "#!" + to_posix_path(bash)
 
 
 def write_python_stub(dst_dir, stem, source):
-    """跨平台 python 桩：源码落 <stem>.py（字节写出，显式换行），<stem> 为 bash 包装
-    脚本（#!/usr/bin/env bash + exec 真实解释器调 .py 的 to_posix_path 形态）——
-    Windows 上裸 #!<win_path> 的 shebang 不可靠，经 Git Bash 的 bash 一致调起。"""
+    """跨平台 python 桩：源码落 <stem>.py，<stem> 为包装脚本，经 shebang
+    选定的解释器 exec 真实 Python；Windows 下 shebang 是不含空格的 /bin/sh。"""
     py = dst_dir / f"{stem}.py"
     write_lf(py, source)
     exe_posix = to_posix_path(sys.executable)
@@ -240,8 +240,8 @@ exit 9009
 
 
 def make_stub_python(tmp, name="py-stub"):
-    """解释器桩目录：python3 是商店占位桩；python 是 exec 真实解释器的 bash 包装脚本
-    （解释器路径经 sys.executable 取，不写死 python3）；没有 py。返回桩目录路径。"""
+    """解释器桩目录：python3 是商店占位桩，python 转发真实解释器，没有 py。
+    Windows 另落 .cmd 版本，供原生 Node 经 cmd.exe 的 PATHEXT 规则探活。"""
     bindir = Path(tmp) / name
     bindir.mkdir(parents=True)
     py3 = bindir / "python3"
@@ -251,6 +251,15 @@ def make_stub_python(tmp, name="py-stub"):
     py = bindir / "python"
     write_lf(py, bash_shebang() + "\nexec '" + to_posix_path(sys.executable) + "' \"$@\"\n")
     py.chmod(0o755)
+    if os.name == "nt":
+        (bindir / "python3.cmd").write_bytes(
+            b"@echo off\r\n"
+            b"echo Python was not found; run without arguments to install from the Microsoft Store. 1>&2\r\n"
+            b"exit /b 9009\r\n"
+        )
+        (bindir / "python.cmd").write_bytes(
+            ('@echo off\r\n"' + str(sys.executable) + '" %*\r\n').encode("utf-8")
+        )
     return bindir
 
 
@@ -1701,9 +1710,17 @@ def case_UT_S04_40(tmp):
         assert echo, f"未在 Git Bash 同目录找到 echo.exe（bash={bash}）"
         empty = base / "emptypath"
         empty.mkdir()
+        program_files = base / "program-files-empty"
+        program_files_x86 = base / "program-files-x86-empty"
+        program_files.mkdir()
+        program_files_x86.mkdir()
 
         def malpctl_win(*args, malp_bash):
-            extra = {"PATH": str(empty), "MALP_BASH": malp_bash}
+            # 常见安装目录也指向空夹具：System32 / 不存在候选场景的“全链无 Bash”
+            # 不得被 CI 机器真实的 C:\Program Files\Git 兜底救活。
+            extra = {"PATH": str(empty), "MALP_BASH": malp_bash,
+                     "ProgramFiles": str(program_files),
+                     "ProgramFiles(x86)": str(program_files_x86)}
             return run_bytes([node, "bin/malpctl.js", *args], cwd=ROOT,
                              env=child_env(base, extra=extra))
 

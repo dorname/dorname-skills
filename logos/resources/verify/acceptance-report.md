@@ -17,12 +17,3 @@
 | Pass rate | 100% |
 | **Gate 3.5** | **PASS** |
 
-## Slice Verification
-
-- Mode: `final`
-- Attempted slice: `null`
-- Confirmed slices: `slice-01-xplat-runtime`, `slice-02-malp-entry-and-init`, `slice-03-npm-cli-and-ci`
-- Eligible tests: 107
-- Pending tests: 0
-- Final: true
-

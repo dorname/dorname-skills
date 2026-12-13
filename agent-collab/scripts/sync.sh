@@ -79,11 +79,11 @@ fi
 # 版本校验（对齐 init 第 1 步）：TASKS.md 首行协议头不一致即拒绝，防止跨版本误写
 [ -f "$PROJECT/agent-collab/TASKS.md" ] || { echo "[sync] 目标缺 agent-collab/TASKS.md（未完成铺设？）" >&2; exit 2; }
 head -1 "$PROJECT/agent-collab/TASKS.md" | grep -qF "$PROTOCOL_HEAD" \
-  || { echo "[sync] 目标 TASKS.md 版本头非 $PROTOCOL_HEAD——版本冲突，人工处理" >&2; exit 2; }
+  || { echo "[sync] 目标 TASKS.md 版本头非 ${PROTOCOL_HEAD}——版本冲突，人工处理" >&2; exit 2; }
 [ -f "$SRC/templates/onboarding.md" ] || { echo "[sync] 源缺 templates/onboarding.md：$SRC" >&2; exit 1; }
 DRYFLAG=""; [ "$DRY" = 1 ] && DRYFLAG="1"
 echo "[sync] 源 skill：$SRC"
-echo "[sync] 目标项目：$PROJECT（malp/v1 ✓）"
+echo "[sync] 目标项目：${PROJECT}（malp/v1 ✓）"
 
 # 解释器发现：版本校验之后、注入段同步之前（此前只有不落盘的输出；发现失败以 2 退出且无副作用）
 malp_find_python

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # init.sh — MALP 协议铺设脚本（add-cross-platform-npm）：把协议资产铺进目标项目。
 # 用法：init.sh [项目目录] [--permissions] [--dry-run]
-#   [项目目录]    目标项目根（缺省 $PWD；须已存在；脚本相对定位不依赖当前目录）
+#   [项目目录]    目标项目根（缺省 ${PWD}；须已存在；脚本相对定位不依赖当前目录）
 #   --permissions 铺设后调用同目录 permissions.sh 配置免确认权限——该旗标即 operator 同意的
 #                 显式形态；缺省只打印这条命令并注明需要 operator 同意
 #   --dry-run     只打印将做的事，不落盘
@@ -27,7 +27,7 @@ DO_PERMS=0; DRY=0; DIR=""
 usage() {
   cat <<'EOF'
 用法：init.sh [项目目录] [--permissions] [--dry-run]
-  [项目目录]    目标项目根（缺省 $PWD）
+  [项目目录]    目标项目根（缺省 ${PWD}）
   --permissions 铺设后调用 permissions.sh 配置免确认权限（需要 operator 同意）
   --dry-run     只打印将做的事，不落盘
 EOF
@@ -112,7 +112,7 @@ fi
 
 # ⑧ dry-run：只打印将做的事，零落盘
 if [ "$DRY" = 1 ]; then
-  echo "[init] dry-run：只打印将做的事，不落盘（项目：$DIR）"
+  echo "[init] dry-run：只打印将做的事，不落盘（项目：${DIR}）"
   echo "  1) 铺设 agent-collab/：模板目录、四件套（TASKS/ARCHIVE/OWNERS/NOTIFY.md）、questions/、answers/、9 个协议脚本（可执行位）"
   if [ "$OPENLOGOS" = 1 ]; then
     echo "  2) OpenLogos 项目：不改 .gitignore——打印四行反向规则与 operator 处理说明（列为未完成项）"
@@ -154,7 +154,7 @@ for s in "${PROTO_SCRIPTS[@]}"; do
   if [ ! -e "$COLLAB/scripts/$s" ]; then
     cp "$SCRIPT_DIR/$s" "$COLLAB/scripts/$s" && chmod +x "$COLLAB/scripts/$s" \
       || { echo "[init] 复制脚本失败：$s" >&2; exit 1; }
-    echo "[init] 铺设 agent-collab/scripts/$s（可执行）"
+    echo "[init] 铺设 agent-collab/scripts/${s}（可执行）"
   else
     echo "[init] 已存在，不覆盖：agent-collab/scripts/$s"
   fi

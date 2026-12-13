@@ -131,12 +131,15 @@ function locateBash() {
     }
     candidates.push(...gitDerivedCandidates(gitFromPath()));
     candidates.push(...pathBashExes());
-    for (const dir of [
-      "C:\\Program Files\\Git\\bin",
-      "C:\\Program Files\\Git\\usr\\bin",
-      "C:\\Program Files (x86)\\Git\\bin",
-    ]) {
-      candidates.push(path.win32.join(dir, "bash.exe"));
+    const programRoots = [
+      process.env.ProgramFiles || "C:\\Program Files",
+      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    ];
+    // 从环境推导常见安装位置：正常 Windows 保留系统目录兜底，测试可用空临时目录隔离。
+    for (const root of programRoots) {
+      for (const sub of ["bin", "usr\\bin"]) {
+        candidates.push(path.win32.join(root, "Git", sub, "bash.exe"));
+      }
     }
   } else {
     // Linux 与 macOS（含 WSL）：bash 就在 PATH 上，不需要 Git Bash 定位。
@@ -488,14 +491,18 @@ function platformSupport() {
 
 function probeCmd(argv, timeoutMs) {
   // 真实执行一次探活，带子进程超时；stdout/stderr 一律捕获不透传——占位桩的引导文本
-  // 不得混进诊断输出。占位桩判定：Windows 真实形态以 cmd 层 9009 退出，bash 形态下
-  // 退出码被截断（9009 & 0xFF = 49），故同时以引导文本关键词判定；文本本身不进输出，
-  // 只标「不可用（Windows 商店占位桩）」。
-  const r = spawnSync(argv[0], argv.slice(1), {
+  // 不得混进诊断输出。Windows 经 cmd.exe /d /s /c 启动，让 PATHEXT 中的 .cmd 与
+  // 无扩展名可执行命令走系统同一解析规则；参数仍由 spawnSync 逐项转义，不拼用户输入。
+  const windows = process.platform === "win32";
+  const executable = windows ? (process.env.ComSpec || process.env.COMSPEC || "cmd.exe") : argv[0];
+  const args = windows ? ["/d", "/s", "/c", argv[0], ...argv.slice(1)] : argv.slice(1);
+  const r = spawnSync(executable, args, {
     timeout: timeoutMs || 10000,
     encoding: "utf-8",
     stdio: ["ignore", "pipe", "pipe"],   // stdin 接空（对齐 malp_find_python 的 </dev/null），
   });                                    // 防止被测外部 CLI 尝试读 stdin 而阻塞到超时
+  // 占位桩退出码在 cmd 层为 9009、经 Bash 时可能被截断为 49，故同时识别引导文本；
+  // 文本只用于判定，不混进 doctor 输出。
   if (r.error) return { ok: false, stub: false };
   if (r.status === 0) return { ok: true, stub: false };
   const text = `${r.stdout || ""}\n${r.stderr || ""}`;

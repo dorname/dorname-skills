@@ -40,7 +40,7 @@ WTDIRECT="$WTROOT/$ID"
 # 主树主权检查
 CUR_BRANCH=$(git -C "$MAINROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 case "$CUR_BRANCH" in peer/*)
-  echo "worktree.sh: 主树 HEAD 已在 $CUR_BRANCH——主树只属一个任务（R4b），请先回主分支或另开隔离区" >&2; exit 1 ;; esac
+  echo "worktree.sh: 主树 HEAD 已在 ${CUR_BRANCH}——主树只属一个任务（R4b），请先回主分支或另开隔离区" >&2; exit 1 ;; esac
 
 link_five() {  # 为隔离区内实体 agent-collab/ 建五个运行态条目的软链（幂等）
   local WT="$1"
@@ -97,7 +97,7 @@ case "$CMD" in
       echo "worktree.sh: 处置办法二选一：Windows 开启「开发者模式」并在 Git Bash 里设 MSYS=winsymlinks:nativestrict；或不用隔离区，在主树内串行协作" >&2
       exit 1
     fi
-    echo "[worktree] 已创建：$WTDIRECT（分支 $BRANCH）"
+    echo "[worktree] 已创建：${WTDIRECT}（分支 ${BRANCH}）"
     echo "[worktree] 运行态五件套已软链至主树唯一清单；commit 请只 add 自己文件；完成经 lint.py ack 落回执"
     ;;
   enter)
@@ -130,6 +130,6 @@ case "$CMD" in
       git -C "$MAINROOT" worktree remove "$WTDIRECT"
       git -C "$MAINROOT" branch -d "$BRANCH" >/dev/null 2>&1 || true
     fi
-    echo "[worktree] 已清理：$WTDIRECT（分支 $BRANCH）"
+    echo "[worktree] 已清理：${WTDIRECT}（分支 ${BRANCH}）"
     ;;
 esac

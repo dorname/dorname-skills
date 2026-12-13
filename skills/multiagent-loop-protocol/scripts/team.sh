@@ -390,12 +390,12 @@ start_herdr_agent() {  # $1=name  $2=prompt  $3=pane(可选)  $4=该 agent 的 c
   fi
   wait_herdr_ready "$name" || { _herdr_fail; return 1; }
   herdr agent prompt "$name" "$prompt" >/dev/null 2>&1 \
-    || { echo "[team] herdr prompt 注入失败（$name）" >&2; _herdr_fail; return 1; }
+    || { echo "[team] herdr prompt 注入失败（${name}）" >&2; _herdr_fail; return 1; }
   state_update agent "$name" "${5:-}" "$cli" "$model" "${3:-}"   # 注册成功，即时更新状态文件（含实际生效模型）
   if [ -n "$model" ]; then
-    echo "[team] $name（$cli · $model）就绪并已注入上岗词。"
+    echo "[team] ${name}（${cli} · ${model}）就绪并已注入上岗词。"
   else
-    echo "[team] $name（$cli）就绪并已注入上岗词。"   # 未指定模型：与现状逐字一致
+    echo "[team] ${name}（${cli}）就绪并已注入上岗词。"   # 未指定模型：与现状逐字一致
   fi
 }
 
@@ -502,7 +502,7 @@ launch_herdr_attach() {
     carry="$arch_pane"   # 每个执行 pane 从上一个新建 pane 下分（提案第 3 节）
     while [ "$i" -le "$EXEC_N" ]; do
       ws_json=$(herdr pane split "$carry" --direction down --ratio 0.5 --cwd "$DIR" --no-focus 2>/dev/null) \
-        || { echo "[team] herdr pane split 失败（执行 #$i）" >&2; _herdr_fail; return 1; }
+        || { echo "[team] herdr pane split 失败（执行 #${i}）" >&2; _herdr_fail; return 1; }
       pane_id=$(json_get "$ws_json" 'd["result"]["pane"]["pane_id"]') || { _herdr_fail; return 1; }
       state_update pane "$pane_id" || return 1
       carry="$pane_id"
@@ -520,7 +520,7 @@ launch_herdr_attach() {
     i=1
     while [ "$i" -le "$EXEC_N" ]; do
       ws_json=$(herdr tab create --workspace "$ws_id" --cwd "$DIR" --label "malp-exec-$i" --no-focus 2>/dev/null) \
-        || { echo "[team] herdr tab 创建失败（执行 #$i）" >&2; _herdr_fail; return 1; }
+        || { echo "[team] herdr tab 创建失败（执行 #${i}）" >&2; _herdr_fail; return 1; }
       tid=$(json_get "$ws_json" 'd["result"]["tab"]["tab_id"]') || { _herdr_fail; return 1; }
       pane_id=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
       state_update tab "$tid" "$pane_id" || return 1
@@ -528,7 +528,7 @@ launch_herdr_attach() {
       i=$((i + 1))
     done
   fi
-  echo "[team] 团队就绪（attached，锚点 $ANCHOR）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
+  echo "[team] 团队就绪（attached，锚点 ${ANCHOR}）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
 }
 
 launch_herdr() {
@@ -542,7 +542,7 @@ launch_herdr() {
   ws_id=$(json_get "$ws_json" 'd["result"]["workspace"]["workspace_id"]') || { _herdr_fail; return 1; }
   state_init owned "$ws_id" "" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
-  echo "[team] herdr 工作区已建：$ws_id（label malp-${DIR##*/}，布局 $LAYOUT，隔离于现有工作区）"
+  echo "[team] herdr 工作区已建：${ws_id}（label malp-${DIR##*/}，布局 ${LAYOUT}，隔离于现有工作区）"
   start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
   i=1
   carry="$root_pane"   # split 布局链式分屏：每个执行 pane 从上一个 pane 下分（高度均匀）；tab 布局不用
@@ -552,7 +552,7 @@ launch_herdr() {
     start_herdr_agent "malp-${SEG}-exec-$i" "$EXEC_PROMPT" "$pane_id" "$(exec_cli_at "$i")" "exec" "$(exec_model_at "$i")" || return 1
     i=$((i + 1))
   done
-  echo "[team] 团队就绪（herdr 工作区 $ws_id）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
+  echo "[team] 团队就绪（herdr 工作区 ${ws_id}）：架构师读 GOAL.md 规划依赖图 → 拆单派单；执行按 R8 自动取任务。收工 team.sh stop。"
 }
 
 launch_manual() {
@@ -561,11 +561,11 @@ launch_manual() {
     echo "[team] 附着参数在手动清单下不生效"
   fi
   echo "[team] herdr 不可用——以下为手动启动命令清单（逐条执行）："
-  echo "  1) 架构师（$ARCH_CLI）："
+  echo "  1) 架构师（${ARCH_CLI}）："
   echo "     cd $DIR && $(build_cmd "$ARCH_CLI" "$ARCH_PROMPT" "$ARCH_MODEL_F")"
   i=1
   while [ "$i" -le "$EXEC_N" ]; do
-    echo "  $((i + 1))) 执行 agent #$i（$(exec_cli_at "$i")）："
+    echo "  $((i + 1))) 执行 agent #${i}（$(exec_cli_at "$i")）："
     echo "     cd $DIR && $(build_cmd "$(exec_cli_at "$i")" "$EXEC_PROMPT" "$(exec_model_at "$i")")"
     i=$((i + 1))
   done
@@ -656,7 +656,7 @@ case "${1:-}" in
     if [ -n "$EXEC_CLI" ]; then
       IFS=',' read -r -a EXEC_CLIS <<< "$EXEC_CLI"
       for c in "${EXEC_CLIS[@]}"; do
-        valid_cli "$c" || { echo "[team] --exec-cli 取值非法：$c（允许 claude|codex|gemini）" >&2; exit 2; }
+        valid_cli "$c" || { echo "[team] --exec-cli 取值非法：${c}（允许 claude|codex|gemini）" >&2; exit 2; }
       done
     fi
     [ -n "$ARCH_CLI" ] || ARCH_CLI="$CLI"
@@ -686,7 +686,7 @@ case "${1:-}" in
         launch_manual
       fi
     else
-      echo "[team] 拉起信道：$CHANNEL（显式指定——不可用即报错，不静默降级）"
+      echo "[team] 拉起信道：${CHANNEL}（显式指定——不可用即报错，不静默降级）"
       case "$CHANNEL" in
         herdr)
           # herdr 可用性由 launch_herdr 的首个 herdr 调用（preflight 存活名单）校验——不可用即

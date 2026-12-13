@@ -71,7 +71,7 @@ case "${1:-}" in
       done
     ' _ "$TASKS" "$LOGFILE" "$CHANNEL" "$NOTIFY_CMD" "$COLLAB" >/dev/null 2>&1 &
     echo $! > "$PIDFILE"
-    echo "[watch] 已启动（pid $(cat "$PIDFILE")，日志 $LOGFILE，唤醒信道 $CHANNEL）。新回执将追加到日志。"
+    echo "[watch] 已启动（pid $(cat "$PIDFILE")，日志 ${LOGFILE}，唤醒信道 ${CHANNEL}）。新回执将追加到日志。"
     ;;
   stop)
     if is_running; then

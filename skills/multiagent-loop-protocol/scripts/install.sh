@@ -139,7 +139,7 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
     if [ "$FORCE" = 1 ]; then
       backup="${t}.bak.${TS}"
       mv "$t" "$backup" || return 1
-      echo "[install] 既有目录/文件已备份 → $backup（确认无用后可手动删除）"
+      echo "[install] 既有目录/文件已备份 → ${backup}（确认无用后可手动删除）"
     else
       echo "[install] 拒绝：$t 已存在（真实目录/文件）。确认后加 --force（会先备份）" >&2
       return 1
@@ -177,7 +177,7 @@ install_one() {  # $1=目录名（.claude/.codex/.agents）
   fi
 
   [ -n "$backup" ] && echo "[install] 旧版备份保留在：$backup"
-  echo "[install] ✔ $t 安装完成（$mode）"
+  echo "[install] ✔ $t 安装完成（${mode}）"
   return 0
 }
 

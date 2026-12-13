@@ -1,0 +1,21 @@
+{
+  "type": "merge_complete",
+  "completed_at": "2026-12-13T04:30:35.134Z",
+  "test_change_set": {
+    "schema": "openlogos/test-change-set@1",
+    "change": "fix-three-platform-ci",
+    "module": "core",
+    "source": "semantic-before-after-diff",
+    "changed_test_ids": [],
+    "removed_test_ids": [],
+    "targets": [],
+    "sha256": "sha256:2a19a100306fd661a6b204e0b48f631aae45e970293e916003830f2b29f255c2"
+  },
+  "merge_baseline": {
+    "schema": "openlogos/merge-baseline@1",
+    "delta_digest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "targets": [],
+    "prototypes": []
+  },
+  "amendments": []
+}
