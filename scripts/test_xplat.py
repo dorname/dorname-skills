@@ -41,6 +41,7 @@ SCRIPTS_DIR = ROOT / "scripts"
 LINT_PY = SKILL_SCRIPTS / "lint.py"
 LINT_SKILLS = SCRIPTS_DIR / "lint_skills.py"
 SCENARIO = "S04"
+PKG_VERSION = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
 PROTOCOL_HEAD = "<!-- protocol: malp/v1 -->"
 RUNTIME_FIVE = ("TASKS.md", "OWNERS.md", "NOTIFY.md", "questions", "answers")   # 运行态五件套
 
@@ -1823,7 +1824,8 @@ def case_UT_S04_34(tmp):
         installed = root / SKILL_DIR_NAME
         assert installed.is_dir(), f"{root} 下应安装技能目录"
         meta = json.loads((installed / MARKER_NAME).read_text(encoding="utf-8"))
-        assert meta["name"] == "@dorname/multiagent-loop-protocol" and meta["version"] == "0.1.0"
+        assert meta["name"] == "@dorname/multiagent-loop-protocol" and meta["version"] == PKG_VERSION, \
+            f"标记版本应为 {PKG_VERSION}，实得 {meta.get('version')}"
         assert meta["files"], "溯源标记应含文件哈希清单"
         for rel, digest in meta["files"].items():
             assert hashlib.sha256((installed / rel).read_bytes()).hexdigest() == digest, rel

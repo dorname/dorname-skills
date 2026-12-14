@@ -1,0 +1,41 @@
+{
+  "schema": "openlogos/test-slice-manifest@1",
+  "change": "publish-npm-0-1-1",
+  "module": "core",
+  "task_fingerprint": "sha256:f20c677fb757d5ecea3168f372caf9978931fc3ea64de7b9d038805e9373d796",
+  "spec_fingerprint": "sha256:39684ca69b53082366f3fa603ffb2c5e66cd207707050835f0aa4e9729342bf4",
+  "generated_at": "2026-12-14T13:55:41.555Z",
+  "slices": [
+    {
+      "slice_id": "slice-01-bump-and-publish",
+      "task_text": "单切片：将 package.json 版本从 0.1.0 bump 到 0.1.1，执行 npm publish 发布新版本，并确认 registry 可安装（复用 UT-S04-34~38/40~43、ST-S04-01 已有回归覆盖）。",
+      "owned_test_ids": [
+        "UT-S04-34",
+        "UT-S04-35",
+        "UT-S04-36",
+        "UT-S04-37",
+        "UT-S04-38",
+        "UT-S04-40",
+        "UT-S04-41",
+        "UT-S04-42",
+        "UT-S04-43",
+        "ST-S04-01"
+      ],
+      "runner_selectors": [
+        "UT-S04-34",
+        "UT-S04-35",
+        "UT-S04-36",
+        "UT-S04-37",
+        "UT-S04-38",
+        "UT-S04-40",
+        "UT-S04-41",
+        "UT-S04-42",
+        "UT-S04-43",
+        "ST-S04-01"
+      ],
+      "spec_targets": [
+        "logos/resources/test/core-S04-test-cases.md"
+      ]
+    }
+  ]
+}

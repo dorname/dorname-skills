@@ -1,0 +1,2 @@
+{"iter":1,"node":"verify","result":"fail","module":"core","timestamp":"2026-12-14T13:57:10.380Z"}
+{"iter":2,"node":"verify","result":"pass","module":"core","timestamp":"2026-12-14T13:58:05.987Z"}
