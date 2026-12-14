@@ -1,0 +1,13 @@
+{
+  "slices": [
+    {
+      "slice_id": "slice-01-ai-team-lifecycle",
+      "task_text": "单切片：实现 AI 可通过 /multiagent-loop-protocol 代理执行 team 生命周期管理。team.sh 新增 status 子命令输出机器可解析 JSON；malp 统一入口新增 team status/stop/restart/start 转发；malpctl.js 新增 team 子命令以覆盖 npm 渠道；同步扩展 test_team_launch.py 用例与 OpenLogos reporter（覆盖 UT-S02-27、UT-S02-28、UT-S02-29、ST-S02-05）。",
+      "owned_test_ids": ["UT-S02-27", "UT-S02-28", "UT-S02-29", "ST-S02-05"],
+      "runner_selectors": ["UT-S02-27", "UT-S02-28", "UT-S02-29", "ST-S02-05"],
+      "spec_targets": [
+        "logos/resources/test/core-S02-test-cases.md"
+      ]
+    }
+  ]
+}

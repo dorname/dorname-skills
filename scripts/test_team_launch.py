@@ -31,6 +31,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 ROOT = Path(__file__).resolve().parent.parent
 TEAM_SH_SRC = ROOT / "skills" / "multiagent-loop-protocol" / "scripts" / "team.sh"
+MALP_SRC = ROOT / "skills" / "multiagent-loop-protocol" / "scripts" / "malp"
 ONBOARDING_SRC = ROOT / "skills" / "multiagent-loop-protocol" / "templates" / "onboarding.md"
 SCENARIO = "S02"
 
@@ -347,6 +348,18 @@ def run_team(proj, env, args):
         encoding="utf-8", errors="replace",   # 显式解码，不依赖调用方 locale
         timeout=120,
     )   # run_bash 在 Windows 上换 find_bash() 绝对路径并按 MSYS2 规则构造命令行
+
+
+def run_malp(proj, env, args):
+    """在假项目根目录执行统一入口 malp team <args>：malp 按自身路径定位同目录 team.sh，
+    cwd 为假项目根，不依赖假项目内存在 malp 副本。"""
+    return run_bash(
+        ["bash", str(MALP_SRC), "team"] + args,
+        cwd=str(proj), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        encoding="utf-8", errors="replace",
+        timeout=120,
+    )
 
 
 # ———————— 调用日志读取与断言辅助 ————————
@@ -1102,6 +1115,85 @@ def case_ST_S02_01(tmp):
     assert not _state_file(proj).exists(), "预期状态文件已删除"
 
 
+def case_UT_S02_27(tmp):
+    """AI 可查询团队状态：malp team status 输出机器可解析 JSON，字段与状态文件一致。"""
+    proj, env = setup(tmp, cfg={"server": "running"}, attach=ATTACH_ENV)
+    r1 = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                              "--workspace", "current", "--layout", "split", "--exec", "1"])
+    assert r1.returncode == 0, f"启动预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    r2 = run_malp(proj, env, ["status"])
+    assert r2.returncode == 0, f"status 预期 exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    status = json.loads(r2.stdout)
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    for k in ("mode", "anchor_pane", "workspace_id", "agents"):
+        assert k in status, f"status JSON 应含 {k}：{status}"
+        assert status[k] == state[k], f"status.{k} 应与状态文件一致：{status[k]} != {state[k]}"
+    assert len(status["agents"]) == 2, f"agents 应为 2 项：{status['agents']}"
+
+
+def case_UT_S02_28(tmp):
+    """AI 可停止当前团队：malp team stop 调用 team.sh stop，状态文件删除并输出关闭 agent 名。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    r1 = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                              "--workspace", "current", "--layout", "split", "--exec", "1"])
+    assert r1.returncode == 0, f"启动预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    r2 = run_malp(proj, env, ["stop"])
+    assert r2.returncode == 0, f"stop 预期 exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    assert not _state_file(proj).exists(), "stop 后状态文件应已删除"
+    assert "malp-proj-arch" in r2.stdout, f"stop 输出应含 malp-proj-arch：{r2.stdout!r}"
+    assert "malp-proj-exec-1" in r2.stdout, f"stop 输出应含 malp-proj-exec-1：{r2.stdout!r}"
+    closes = [a[3] for a in calls_of(load_log(tmp), "pane", "close")]
+    assert closes == ["wR:p3", "wR:p2"], f"pane close 应逆序关闭自建 pane：{closes}"
+
+
+def case_UT_S02_29(tmp):
+    """AI 可重启当前团队：stop 后保留 .last，malp team restart 复用参数重新拉起。"""
+    proj, env = setup(tmp, cfg={"server": "running"}, attach=ATTACH_ENV)
+    goal_path = proj / "agent-collab" / "GOAL.md"
+    r1 = run_team(proj, env, ["start", "--goal", "G", "--channel", "herdr", "--exec", "1"])
+    assert r1.returncode == 0, f"①启动预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    before = goal_path.read_bytes()
+    r2 = run_team(proj, env, ["stop"])
+    assert r2.returncode == 0, f"②stop 预期 exit 0，实得 {r2.returncode}；stderr：{r2.stderr!r}"
+    assert not _state_file(proj).exists(), "②状态文件应已删除"
+    assert (proj / "agent-collab" / ".team-state.json.last").exists(), ".last 应存在"
+    r3 = run_malp(proj, env, ["restart"])
+    assert r3.returncode == 0, f"③restart 预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+    assert _state_file(proj).exists(), "③状态文件应已重建"
+    state = json.loads(_state_file(proj).read_text(encoding="utf-8"))
+    assert state["mode"] == "owned", f"③mode 应与上次一致为 owned：{state.get('mode')!r}"
+    assert state.get("anchor_pane") in (None, "", []), f"③anchor_pane 应与 owned 模式一致：{state.get('anchor_pane')!r}"
+    assert len(state["agents"]) == 2, f"③agents 应为 2 项：{state.get('agents')}"
+    assert [a["name"] for a in state["agents"]] == ["malp-proj-arch", "malp-proj-exec-1"], \
+        f"③agent 名应与上次一致：{[a.get('name') for a in state.get('agents', [])]}"
+    assert goal_path.read_bytes() == before, "③GOAL.md 应复用不写"
+
+
+def case_ST_S02_05(tmp):
+    """AI 代理端到端：malp team start/status/stop/status 完整释放格子。"""
+    proj, env = setup(tmp, cfg={"server": "running", "next_pane_no": 2}, attach=ATTACH_ENV)
+    r1 = run_malp(proj, env, ["start", "--goal", "G", "--channel", "herdr",
+                              "--workspace", "current", "--layout", "split", "--exec", "1"])
+    assert r1.returncode == 0, f"①start 预期 exit 0，实得 {r1.returncode}；stderr：{r1.stderr!r}"
+    log_after_start = load_log(tmp)
+    assert calls_of(log_after_start, "workspace", "create") == [], "①attached 模式不应创建 workspace"
+    assert len(calls_of(log_after_start, "pane", "split")) == 2, "①应分屏 2 次"
+    r2 = run_malp(proj, env, ["status"])
+    assert r2.returncode == 0, f"②status 预期 exit 0，实得 {r2.returncode}"
+    status2 = json.loads(r2.stdout)
+    assert len(status2.get("agents", [])) == 2, f"②status 应含 2 个 agent：{status2}"
+    r3 = run_malp(proj, env, ["stop"])
+    assert r3.returncode == 0, f"③stop 预期 exit 0，实得 {r3.returncode}；stderr：{r3.stderr!r}"
+    closes = [a[3] for a in calls_of(load_log(tmp), "pane", "close")]
+    assert closes == ["wR:p3", "wR:p2"], f"③pane close 应恰 2 次且逆序：{closes}"
+    assert not _state_file(proj).exists(), "③状态文件应已删除"
+    r4 = run_malp(proj, env, ["status"])
+    assert r4.returncode == 0, f"④status 预期 exit 0，实得 {r4.returncode}"
+    status4 = json.loads(r4.stdout)
+    assert status4.get("agents") == [], f"④再次 status 的 agents 应为空：{status4}"
+    assert "无运行中团队" in status4.get("note", ""), f"④应提示无运行中团队：{status4}"
+
+
 CASES = [
     ("UT-S02-01", case_UT_S02_01),
     ("UT-S02-02", case_UT_S02_02),
@@ -1132,6 +1224,10 @@ CASES = [
     ("ST-S02-01", case_ST_S02_01),
     ("ST-S02-02", case_ST_S02_02),
     ("ST-S02-03", case_ST_S02_03),
+    ("UT-S02-27", case_UT_S02_27),
+    ("UT-S02-28", case_UT_S02_28),
+    ("UT-S02-29", case_UT_S02_29),
+    ("ST-S02-05", case_ST_S02_05),
 ]
 
 

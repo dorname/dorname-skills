@@ -193,6 +193,12 @@ usage() {   # 纯 builtin echo——精简 PATH 下 cat 不可用时 usage 仍�
 # —— herdr：专用 workspace 隔离 + agent start + prompt 注入。单步失败清理 workspace 后返回 1 由调用方降级。
 json_get() { malp_python -c "import json,sys;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2" <<<"$1"; }
 
+# 把本次 start 的位置参数序列化成 JSON 数组，供 restart 复用（ai-manage-team-lifecycle）
+start_args_json() {
+  malp_find_python   # 保证 MALP_PY / MALP_PY_ARGS 已绑定，malp_python 在 set -u 下不报错
+  malp_python -c 'import json,sys; print(json.dumps(sys.argv[1:], ensure_ascii=False))' "$@"
+}
+
 # 运行态状态文件（add-team-model-attach-restart，提案第 4 节）：start 在 owned 模式创建工作区后
 # 立即写入初始状态，此后每创建一个 tab / pane、每注册一个 agent 都即时更新——保证任一时刻失败
 # 回滚都能按记录清理，文件始终是合法 JSON；stop 成功后删除。attached 模式的锚点与 pane / tab
@@ -200,13 +206,20 @@ json_get() { malp_python -c "import json,sys;d=json.load(sys.stdin);print(eval(s
 # panes / tabs / agents[{name, role, cli, model, pane}] / started_at。
 STATE_FILE="$COLLAB/.team-state.json"
 
-state_init() {  # $1=mode（owned|attached）  $2=workspace_id（attached split 布局为空串）  $3=anchor_pane（owned 空串）→ 初始状态
-  STATE_FILE="$STATE_FILE" MODE="$1" WS_ID="$2" ANCHOR_PANE="$3" PROJECT="${DIR##*/}" malp_python -c '
+state_init() {  # $1=mode（owned|attached）  $2=workspace_id（attached split 布局为空串）  $3=anchor_pane（owned 空串）  $4=start_args JSON 字符串 → 初始状态
+  STATE_FILE="$STATE_FILE" MODE="$1" WS_ID="$2" ANCHOR_PANE="$3" PROJECT="${DIR##*/}" START_ARGS="$4" malp_python -c '
 import json, os
 from datetime import datetime, timezone
+args = []
+try:
+    args = json.loads(os.environ.get("START_ARGS") or "[]")
+    if not isinstance(args, list):
+        args = []
+except Exception:
+    args = []
 d = {"malp": "malp/v1", "mode": os.environ["MODE"], "project": os.environ["PROJECT"],
      "workspace_id": os.environ["WS_ID"], "anchor_pane": os.environ["ANCHOR_PANE"],
-     "panes": [], "tabs": [], "agents": [],
+     "panes": [], "tabs": [], "agents": [], "start_args": args,
      "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 p = os.environ["STATE_FILE"]
 tmp = p + ".tmp"
@@ -493,7 +506,7 @@ launch_herdr_attach() {
   preflight_check "$SEG" "$EXEC_N" || return 1
   # 解析出锚点（附着前置确认）后立即写 attached 初始状态（提案第 4 节）：
   # split 布局无工作区 id 留空串且不为此发起 pane get
-  state_init attached "$ws_id" "$ANCHOR" || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
+  state_init attached "$ws_id" "$ANCHOR" "$START_ARGS_JSON" || { echo "[team] 状态文件初始写入失败" >&2; return 1; }
   if [ "$LAYOUT" = split ]; then
     # split 布局：先从锚点分屏出架构师 pane，再链式向下分屏；锚点永不占用（--no-focus 不抢焦点）
     ws_json=$(herdr pane split "$ANCHOR" --direction down --ratio 0.5 --cwd "$DIR" --no-focus 2>/dev/null) \
@@ -543,7 +556,7 @@ launch_herdr() {
   preflight_check "$SEG" "$EXEC_N" || return 1   # 撞名检查：先于工作区创建与任何 pane / tab 创建
   ws_json=$(herdr workspace create --label "malp-${DIR##*/}" --cwd "$DIR" --no-focus 2>/dev/null) || { echo "[team] herdr workspace 创建失败" >&2; return 1; }
   ws_id=$(json_get "$ws_json" 'd["result"]["workspace"]["workspace_id"]') || { _herdr_fail; return 1; }
-  state_init owned "$ws_id" "" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
+  state_init owned "$ws_id" "" "$START_ARGS_JSON" || { _herdr_fail; return 1; }   # 创建工作区后立即写入初始状态（提案第 4 节）
   root_pane=$(json_get "$ws_json" 'd["result"]["root_pane"]["pane_id"]') || { _herdr_fail; return 1; }
   echo "[team] herdr 工作区已建：${ws_id}（label malp-${DIR##*/}，布局 ${LAYOUT}，隔离于现有工作区）"
   start_herdr_agent "malp-${SEG}-arch" "$ARCH_PROMPT" "$root_pane" "$ARCH_CLI" "arch" "$ARCH_MODEL_F" || return 1
@@ -578,6 +591,7 @@ launch_manual() {
 case "${1:-}" in
   start)
     shift || true
+    START_ARGS_JSON="$(start_args_json "$@")"   # 原始 start 参数（不含子命令名）序列化，供 restart 复用
     CMD_TEMPLATE=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -709,10 +723,21 @@ case "${1:-}" in
     # 只关闭其记录的工作区，不关闭其他工作区；记录的 id 已不存在 → 跳过提示、不中断；
     # 状态文件不存在 → 回退既有行为（按 label malp-<项目名> 查找并关闭）。
     # 两种情况都照旧执行 watch.sh stop 并清理状态文件。attached 模式 stop 由后续条目实现。
+    # ai-manage-team-lifecycle：stop 前把状态文件备份为 .last，供 restart 复用参数；
+    # 关闭后输出本次关闭的 agent 名列表。
     if command -v herdr >/dev/null 2>&1 && herdr status server 2>/dev/null | grep -q "^status: running"; then
       malp_find_python   # 解释器发现（提案第 2 节）：herdr 可用分支内、状态文件判定之前——stop 的
                          # owned/attached/回退三条路径都要经 malp_python 读状态文件或解析 herdr JSON
       if [ -f "$STATE_FILE" ]; then
+        cp "$STATE_FILE" "$STATE_FILE.last"   # 备份上次参数供 restart 复用
+        CLOSED_NAMES=$(STATE_FILE="$STATE_FILE" malp_python -c '
+import json, os
+try:
+    with open(os.environ["STATE_FILE"], encoding="utf-8") as f:
+        d = json.load(f)
+    print("、".join(str(a.get("name", "")) for a in d.get("agents", []) if a.get("name")))
+except Exception:
+    print("")')
         WS_ID="$(_state_owned_ws)"
         if [ -n "${WS_ID:-}" ]; then
           if herdr workspace close "$WS_ID" >/dev/null 2>&1; then
@@ -741,12 +766,64 @@ except Exception:
     else
       # herdr 不可用（未安装或 server 未 running）：工作区关闭跳过，仍须清理状态文件（提案第 5 节）
       if [ -f "$STATE_FILE" ]; then
+        cp "$STATE_FILE" "$STATE_FILE.last"
         echo "[team] herdr 不可用，仅清理状态文件"
         rm -f "$STATE_FILE"
       fi
     fi
     bash "$COLLAB/scripts/watch.sh" stop >/dev/null 2>&1 || true
+    if [ -n "${CLOSED_NAMES:-}" ]; then
+      echo "[team] 已关闭 agents：${CLOSED_NAMES}"
+    fi
     echo "[team] 已停止（工作区与 watch 已清理）。"
+    ;;
+  status)
+    # 读取 .team-state.json 并以机器可解析 JSON 输出；无状态文件时给出空团队提示（ai-manage-team-lifecycle）
+    if [ -f "$STATE_FILE" ]; then
+      cat "$STATE_FILE"
+    else
+      echo '{"mode":null,"anchor_pane":null,"workspace_id":null,"panes":[],"tabs":[],"agents":[],"note":"无运行中团队"}'
+    fi
+    ;;
+  restart)
+    # 复用 .team-state.json.last 中保留的上一次 start 参数重新拉起（ai-manage-team-lifecycle）
+    if [ ! -f "$STATE_FILE.last" ]; then
+      echo "[team] 无 .team-state.json.last，无法重启——请先用 team.sh start 拉起团队" >&2
+      exit 1
+    fi
+    malp_find_python
+    tmpfile=$(mktemp)
+    STATE_FILE="$STATE_FILE" COLLAB="$COLLAB" malp_python -c '
+import json, os, sys
+state_path = os.environ["STATE_FILE"] + ".last"
+collab = os.environ["COLLAB"]
+try:
+    with open(state_path, encoding="utf-8") as f:
+        d = json.load(f)
+except Exception as e:
+    print("[team] .team-state.json.last 无法解析：%s" % e, file=sys.stderr)
+    sys.exit(1)
+args = d.get("start_args") or []
+if not isinstance(args, list) or not args:
+    print("[team] .team-state.json.last 中无 start_args，无法重启", file=sys.stderr)
+    sys.exit(1)
+# 若 GOAL.md 已存在，过滤掉 --goal 及其取值以复用既有目标
+goal_idx = None
+for i, a in enumerate(args):
+    if a == "--goal":
+        goal_idx = i
+        break
+if goal_idx is not None and os.path.isfile(os.path.join(collab, "GOAL.md")):
+    args = args[:goal_idx] + args[goal_idx + 2:]
+for a in args:
+    print(a)
+' > "$tmpfile"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then rm -f "$tmpfile"; exit "$rc"; fi
+    args=()
+    while IFS= read -r line; do args+=("$line"); done < "$tmpfile"
+    rm -f "$tmpfile"
+    bash "$0" start "${args[@]}"
     ;;
   *) usage ;;
 esac

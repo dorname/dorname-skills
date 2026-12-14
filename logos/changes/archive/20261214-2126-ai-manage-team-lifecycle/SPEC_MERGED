@@ -1,0 +1,51 @@
+{
+  "type": "merge_complete",
+  "completed_at": "2026-12-14T13:17:20.242Z",
+  "test_change_set": {
+    "schema": "openlogos/test-change-set@1",
+    "change": "ai-manage-team-lifecycle",
+    "module": "core",
+    "source": "semantic-before-after-diff",
+    "changed_test_ids": [
+      "ST-S02-05",
+      "UT-S02-27",
+      "UT-S02-28",
+      "UT-S02-29"
+    ],
+    "removed_test_ids": [],
+    "targets": [
+      {
+        "target_path": "logos/resources/test/core-S02-test-cases.md",
+        "before_sha256": "9b3c4c659502fe7d4c6e2ae63f79b1e8790cc16a5539c9b3357243108e7423ae",
+        "after_sha256": "d188948497e4a261bd81b350afbb119431f5638f4923d2f9008df3e326ead97d"
+      }
+    ],
+    "sha256": "sha256:7bf56f879f935998716e3d45b3223d84f7bd50c669d72b9469925f2575f2244e"
+  },
+  "merge_baseline": {
+    "schema": "openlogos/merge-baseline@1",
+    "delta_digest": "sha256:1e095fda124f5375ed538f7696fb4bf24bef6957a42dd4ccca94f1e773caa5fc",
+    "targets": [
+      {
+        "path": "logos/resources/test/core-S02-test-cases.md",
+        "mode": "MODIFY",
+        "before": {
+          "sha256": "9b3c4c659502fe7d4c6e2ae63f79b1e8790cc16a5539c9b3357243108e7423ae",
+          "git_blob": "9d97460ee1d395bbfd04de71ffb6f1a0de1c7715"
+        },
+        "after_sha256": "d188948497e4a261bd81b350afbb119431f5638f4923d2f9008df3e326ead97d"
+      },
+      {
+        "path": "skills/multiagent-loop-protocol/SKILL.md",
+        "mode": "MODIFY",
+        "before": {
+          "sha256": "6af4b91679d29279f7ac0807898ded887ec59a8fb5bc3b0502bfb84a13c69b0a",
+          "git_blob": "e25ab6624569e624d1f937b4cebf39af4e57e6c9"
+        },
+        "after_sha256": "0b45cab567ee9f10dadb46d7c9c6dc0f5afd3c225d924d212c3638a7c9ebcce9"
+      }
+    ],
+    "prototypes": []
+  },
+  "amendments": []
+}

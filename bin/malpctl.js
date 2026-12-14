@@ -40,6 +40,7 @@ function usage() {
     "用法：malpctl <子命令> [参数...]",
     "  init <项目目录> [init.sh 参数...]   铺设项目（转发包内 init.sh，经 Bash 执行）",
     "  sync <项目目录> [sync.sh 参数...]   同步已铺设项目（转发包内 sync.sh，经 Bash 执行）",
+    "  team status|stop|restart|start [参数...]   代理执行目标项目 team.sh 生命周期命令（需在当前协议项目内运行）",
     "  install [--agent 名字[,名字...]|--all] [--force] [--dry-run]",
     "                                      安装技能到各 agent 的个人技能目录并写溯源标记",
     "                                      （缺省按本机已有目录推断；已有无标记目录须 --force 整体备份后覆盖）",
@@ -559,6 +560,41 @@ function cmdDoctor(args) {
   // 恒以 0 退出：不设置非零 exitCode，全程只读零落盘
 }
 
+function findProjectDir(cwd) {
+  // 从 cwd 向上查找 agent-collab/ 目录，返回项目根（与 team.sh 同法）
+  let dir = path.resolve(cwd);
+  while (true) {
+    if (fs.existsSync(path.join(dir, "agent-collab"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+function cmdTeam(args) {
+  // 代理执行目标项目 agent-collab/scripts/team.sh 的生命周期命令（ai-manage-team-lifecycle）
+  const sub = args[0];
+  if (!sub) {
+    process.stderr.write("[malpctl] team 缺子命令（status/stop/restart/start）。\n");
+    process.exit(2);
+  }
+  if (!["status", "stop", "restart", "start"].includes(sub)) {
+    process.stderr.write(`[malpctl] team 未知子命令：${sub}\n`);
+    process.exit(2);
+  }
+  const proj = findProjectDir(process.cwd());
+  if (!proj) {
+    process.stderr.write("[malpctl] 未找到 agent-collab/（请在协议项目内运行）\n");
+    process.exit(2);
+  }
+  const bash = locateBash();
+  if (!bash) failNoBash();
+  const script = path.join(proj, "agent-collab", "scripts", "team.sh");
+  const r = spawnSync(bash, [script, sub, ...args.slice(1)], { stdio: "inherit" });
+  process.exit(r.status === null ? 1 : r.status);
+}
+
 function main(argv) {
   const cmd = argv[0];
   if (!cmd) {
@@ -588,6 +624,9 @@ function main(argv) {
       break;
     case "uninstall":
       cmdUninstall(argv.slice(1));
+      break;
+    case "team":
+      cmdTeam(argv.slice(1));
       break;
     case "doctor":
       cmdDoctor(argv.slice(1));
